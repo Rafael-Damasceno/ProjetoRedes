@@ -1,0 +1,25 @@
+# Arquivos compilados Java
+*.class
+bin/
+out/
+build/
+target/
+
+# Pacotes e logs
+*.jar
+*.war
+*.ear
+*.log
+hs_err_pid*
+
+# Configuracoes locais de IDEs (VS Code / Eclipse / IntelliJ)
+.vscode/
+.settings/
+.classpath
+.project
+.idea/
+*.iml
+
+# Arquivos temporarios do sistema operacional
+.DS_Store
+Thumbs.db

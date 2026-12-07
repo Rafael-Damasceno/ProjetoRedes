@@ -1,0 +1,290 @@
+package ui;
+
+import dominio.Enlace;
+import dominio.Equipamento;
+import dominio.Rede;
+import dominio.Status;
+import dominio.TipoEquipamento;
+
+import javax.swing.BorderFactory;
+import javax.swing.JFrame;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.SwingUtilities;
+import java.awt.BasicStroke;
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Dimension;
+import java.awt.Font;
+import java.awt.FontMetrics;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.Point;
+import java.awt.RenderingHints;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Interface grafica em Java Swing para visualizacao interativa da topologia da Rede.
+ */
+public class VisualizadorTopologia extends JPanel {
+    private static final int RAIO_NO = 28;
+
+    private final Rede rede;
+    private final Map<String, Point> posicoes = new HashMap<>();
+    private final JLabel barraStatus;
+
+    private String noSelecionado = null;
+    private String noArrastado = null;
+    private Point offsetArrasto = new Point(0, 0);
+
+    public VisualizadorTopologia(Rede rede, JLabel barraStatus) {
+        this.rede = rede;
+        this.barraStatus = barraStatus;
+        setPreferredSize(new Dimension(960, 640));
+        setBackground(new Color(245, 247, 250));
+
+        calcularLayoutCircular(960, 600);
+        configurarInteracaoMouse();
+    }
+
+    private void calcularLayoutCircular(int largura, int altura) {
+        List<Equipamento> lista = rede.listarEquipamentos();
+        int total = lista.size();
+        if (total == 0) return;
+
+        int centroX = largura / 2;
+        int centroY = altura / 2 + 10;
+        int raioLayout = Math.min(largura, altura) / 2 - 120;
+
+        for (int i = 0; i < total; i++) {
+            double angulo = (2 * Math.PI * i / total) - (Math.PI / 2);
+            int x = centroX + (int) (raioLayout * Math.cos(angulo));
+            int y = centroY + (int) (raioLayout * Math.sin(angulo));
+            posicoes.put(lista.get(i).getId(), new Point(x, y));
+        }
+    }
+
+    private void configurarInteracaoMouse() {
+        MouseAdapter adapter = new MouseAdapter() {
+            @Override
+            public void mousePressed(MouseEvent e) {
+                String clicado = encontrarNoEm(e.getPoint());
+                noSelecionado = clicado;
+                noArrastado = clicado;
+
+                if (clicado != null) {
+                    Point p = posicoes.get(clicado);
+                    offsetArrasto = new Point(e.getX() - p.x, e.getY() - p.y);
+                    Equipamento eq = rede.buscarEquipamento(clicado);
+                    if (eq != null) {
+                        barraStatus.setText(" Selecionado: " + eq);
+                    }
+                } else {
+                    barraStatus.setText(" Dica: arraste os nos para reorganizar a topologia ou clique para inspecionar.");
+                }
+                repaint();
+            }
+
+            @Override
+            public void mouseDragged(MouseEvent e) {
+                if (noArrastado != null) {
+                    int novoX = Math.max(50, Math.min(getWidth() - 50, e.getX() - offsetArrasto.x));
+                    int novoY = Math.max(70, Math.min(getHeight() - 60, e.getY() - offsetArrasto.y));
+                    posicoes.put(noArrastado, new Point(novoX, novoY));
+                    repaint();
+                }
+            }
+
+            @Override
+            public void mouseReleased(MouseEvent e) {
+                noArrastado = null;
+            }
+        };
+
+        addMouseListener(adapter);
+        addMouseMotionListener(adapter);
+    }
+
+    private String encontrarNoEm(Point clique) {
+        for (Map.Entry<String, Point> entry : posicoes.entrySet()) {
+            if (clique.distance(entry.getValue()) <= RAIO_NO) {
+                return entry.getKey();
+            }
+        }
+        return null;
+    }
+
+    @Override
+    protected void paintComponent(Graphics g) {
+        super.paintComponent(g);
+        Graphics2D g2 = (Graphics2D) g;
+        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+
+        desenharCabecalhoELegenda(g2);
+
+        List<Equipamento> equipamentos = rede.listarEquipamentos();
+        if (equipamentos.isEmpty()) {
+            g2.setColor(Color.DARK_GRAY);
+            g2.setFont(new Font("SansSerif", Font.BOLD, 16));
+            g2.drawString("Nenhum equipamento cadastrado na rede.", getWidth() / 2 - 150, getHeight() / 2);
+            return;
+        }
+
+        // 1. Desenha todos os enlaces primeiro (ficam atras dos nos)
+        for (Enlace enlace : rede.listarEnlaces()) {
+            Point p1 = posicoes.get(enlace.origem());
+            Point p2 = posicoes.get(enlace.destino());
+            if (p1 != null && p2 != null) {
+                desenharEnlace(g2, enlace, p1, p2);
+            }
+        }
+
+        // 2. Desenha os equipamentos (nos)
+        for (Equipamento eq : equipamentos) {
+            Point p = posicoes.get(eq.getId());
+            if (p != null) {
+                desenharEquipamento(g2, eq, p, eq.getId().equals(noSelecionado));
+            }
+        }
+    }
+
+    private void desenharCabecalhoELegenda(Graphics2D g2) {
+        g2.setColor(new Color(30, 41, 59));
+        g2.setFont(new Font("SansSerif", Font.BOLD, 18));
+        g2.drawString("Topologia: " + rede.getNome()
+                + "  (" + rede.totalEquipamentos() + " nos | "
+                + rede.listarEnlaces().size() + " enlaces)", 20, 30);
+
+        // Legenda de status no canto superior direito
+        int xLegenda = getWidth() - 340;
+        desenharItemLegenda(g2, xLegenda, 22, new Color(46, 125, 50), "Online");
+        desenharItemLegenda(g2, xLegenda + 95, 22, new Color(239, 108, 0), "Degradado");
+        desenharItemLegenda(g2, xLegenda + 210, 22, new Color(198, 40, 40), "Offline");
+    }
+
+    private void desenharItemLegenda(Graphics2D g2, int x, int y, Color cor, String texto) {
+        g2.setColor(cor);
+        g2.fillOval(x, y - 10, 12, 12);
+        g2.setColor(new Color(51, 65, 85));
+        g2.setFont(new Font("SansSerif", Font.PLAIN, 12));
+        g2.drawString(texto, x + 17, y);
+    }
+
+    private void desenharEnlace(Graphics2D g2, Enlace enlace, Point p1, Point p2) {
+        if (enlace.ativo()) {
+            g2.setColor(new Color(100, 116, 139));
+            float espessura = enlace.larguraBandaMbps() >= 10000 ? 3.2f : 2.0f;
+            g2.setStroke(new BasicStroke(espessura));
+        } else {
+            g2.setColor(new Color(220, 38, 38));
+            g2.setStroke(new BasicStroke(2.0f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER,
+                    10.0f, new float[]{8.0f, 6.0f}, 0.0f));
+        }
+
+        g2.drawLine(p1.x, p1.y, p2.x, p2.y);
+        g2.setStroke(new BasicStroke(1.0f));
+
+        // Etiqueta no meio da linha com latencia e banda
+        int midX = (p1.x + p2.x) / 2;
+        int midY = (p1.y + p2.y) / 2;
+        String rotulo = enlace.ativo()
+                ? String.format("%.1fms | %dMbps", enlace.latenciaMs(), (int) enlace.larguraBandaMbps())
+                : "INATIVO";
+
+        g2.setFont(new Font("SansSerif", Font.BOLD, 11));
+        FontMetrics fm = g2.getFontMetrics();
+        int w = fm.stringWidth(rotulo) + 8;
+        int h = fm.getHeight();
+
+        g2.setColor(new Color(255, 255, 255, 230));
+        g2.fillRoundRect(midX - w / 2, midY - h / 2, w, h, 6, 6);
+        g2.setColor(enlace.ativo() ? new Color(51, 65, 85) : new Color(185, 28, 28));
+        g2.drawString(rotulo, midX - w / 2 + 4, midY + fm.getAscent() / 2 - 2);
+    }
+
+    private void desenharEquipamento(Graphics2D g2, Equipamento eq, Point p, boolean selecionado) {
+        Color corStatus = corPorStatus(eq.getStatus());
+
+        // Destaque de selecao
+        if (selecionado) {
+            g2.setColor(new Color(37, 99, 235, 70));
+            g2.fillOval(p.x - RAIO_NO - 7, p.y - RAIO_NO - 7, (RAIO_NO + 7) * 2, (RAIO_NO + 7) * 2);
+        }
+
+        // Circulo principal
+        g2.setColor(corStatus);
+        g2.fillOval(p.x - RAIO_NO, p.y - RAIO_NO, RAIO_NO * 2, RAIO_NO * 2);
+
+        g2.setColor(Color.WHITE);
+        g2.setStroke(new BasicStroke(2.5f));
+        g2.drawOval(p.x - RAIO_NO, p.y - RAIO_NO, RAIO_NO * 2, RAIO_NO * 2);
+
+        // Sigla do tipo dentro do circulo
+        String sigla = siglaPorTipo(eq.getTipo());
+        g2.setFont(new Font("SansSerif", Font.BOLD, 13));
+        FontMetrics fm = g2.getFontMetrics();
+        g2.drawString(sigla, p.x - fm.stringWidth(sigla) / 2, p.y + fm.getAscent() / 2 - 2);
+
+        // Informacoes abaixo do no
+        String titulo = eq.getId() + " [P" + eq.getPrioridade() + "]";
+        String subtitulo = eq.getIp() + " (" + eq.getSetor() + ")";
+
+        g2.setFont(new Font("SansSerif", Font.BOLD, 12));
+        fm = g2.getFontMetrics();
+        g2.setColor(new Color(15, 23, 42));
+        g2.drawString(titulo, p.x - fm.stringWidth(titulo) / 2, p.y + RAIO_NO + 16);
+
+        g2.setFont(new Font("SansSerif", Font.PLAIN, 11));
+        fm = g2.getFontMetrics();
+        g2.setColor(new Color(71, 85, 105));
+        g2.drawString(subtitulo, p.x - fm.stringWidth(subtitulo) / 2, p.y + RAIO_NO + 31);
+    }
+
+    private Color corPorStatus(Status status) {
+        if (status == null) return Color.GRAY;
+        return switch (status) {
+            case ONLINE -> new Color(46, 125, 50);
+            case DEGRADADO -> new Color(239, 108, 0);
+            case OFFLINE -> new Color(198, 40, 40);
+        };
+    }
+
+    private String siglaPorTipo(TipoEquipamento tipo) {
+        if (tipo == null) return "EQP";
+        return switch (tipo) {
+            case ROTEADOR -> "RTR";
+            case SWITCH -> "SW";
+            case SERVIDOR -> "SRV";
+            case ACCESS_POINT -> "AP";
+            case FIREWALL -> "FW";
+        };
+    }
+
+    /**
+     * Abre a janela grafica exibindo a topologia da rede informada.
+     */
+    public static void exibir(Rede rede) {
+        SwingUtilities.invokeLater(() -> {
+            JFrame frame = new JFrame("Visualizador de Topologia - " + rede.getNome());
+            frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+            frame.setLayout(new BorderLayout());
+
+            JLabel status = new JLabel(" Dica: arraste os nos para reorganizar a topologia ou clique para inspecionar.");
+            status.setBorder(BorderFactory.createEmptyBorder(6, 10, 6, 10));
+            status.setFont(new Font("SansSerif", Font.PLAIN, 12));
+
+            VisualizadorTopologia painel = new VisualizadorTopologia(rede, status);
+            frame.add(painel, BorderLayout.CENTER);
+            frame.add(status, BorderLayout.SOUTH);
+
+            frame.pack();
+            frame.setLocationRelativeTo(null);
+            frame.setVisible(true);
+        });
+    }
+}
