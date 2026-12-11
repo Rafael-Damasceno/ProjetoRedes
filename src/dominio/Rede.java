@@ -160,4 +160,23 @@ public class Rede {
     public List<Equipamento> listarEquipamentos() {
         return equipamentos.values();
     }
+
+    public boolean atualizarStatusEquipamento(String id, Status novoStatus) {
+        Equipamento eq = equipamentos.get(id);
+        if (eq == null || novoStatus == null) {
+            return false;
+        }
+        eq.setStatus(novoStatus);
+        return true;
+    }
+
+    public boolean atualizarStatusEnlace(String origemId, String destinoId, boolean ativo) {
+        for (Enlace e : enlaces) {
+            if (mesmoPar(e, origemId, destinoId)) {
+                adicionarEnlace(e.origem(), e.destino(), e.latenciaMs(), e.larguraBandaMbps(), ativo);
+                return true;
+            }
+        }
+        return false;
+    }
 }
