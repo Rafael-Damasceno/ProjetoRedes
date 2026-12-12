@@ -12,6 +12,8 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.Set;
+import java.util.TreeSet;
+import java.nio.file.Path;
 
 public class Rede {
     private final String nome;
@@ -23,8 +25,14 @@ public class Rede {
     // Estrutura de grafo para a topologia
     private final List<Enlace> enlaces;
     private final TabelaHash<String, List<Enlace>> adjacencias;
+    private final HistoricoRede historico;
+    private String referenciaId;
 
     public Rede(String nome) {
+        this(nome, null);
+    }
+
+    public Rede(String nome, Path arquivoHistorico) {
         this.nome = nome;
         this.equipamentos = new TabelaHash<>();
         this.filaPrioridade = new MinHeap<>();
@@ -32,6 +40,7 @@ public class Rede {
         this.invalidos = Collections.newSetFromMap(new IdentityHashMap<>());
         this.enlaces = new ArrayList<>();
         this.adjacencias = new TabelaHash<>();
+        this.historico = new HistoricoRede(arquivoHistorico);
     }
 
     public String getNome() {
@@ -44,6 +53,7 @@ public class Rede {
         }
 
         Equipamento anterior = equipamentos.get(equipamento.getId());
+        AnaliseImpacto antes = anterior == null && referenciaId != null ? analisarImpacto() : null;
         equipamentos.put(equipamento.getId(), equipamento);
 
         if (!adjacencias.containsKey(equipamento.getId())) {
@@ -60,6 +70,9 @@ public class Rede {
         } else {
             invalidos.remove(equipamento);
         }
+        if (antes != null) {
+            registrarMudanca("Equipamento " + equipamento.getId() + " cadastrado", antes);
+        }
     }
 
     /**
@@ -75,8 +88,19 @@ public class Rede {
         }
 
         Enlace novo = new Enlace(origemId, destinoId, latenciaMs, larguraBandaMbps, ativo);
+        Enlace anterior = buscarEnlace(origemId, destinoId);
+        if (novo.equals(anterior)) return;
+        AnaliseImpacto antes = referenciaId == null ? null : analisarImpacto();
+        substituirEnlace(novo);
+        if (antes != null) {
+            registrarMudanca("Enlace " + origemId + " ↔ " + destinoId
+                    + (anterior == null ? " cadastrado" : " atualizado"), antes);
+        }
+    }
 
-        // Remove enlace anterior entre o mesmo par, se existir
+    private void substituirEnlace(Enlace novo) {
+        String origemId = novo.origem();
+        String destinoId = novo.destino();
         enlaces.removeIf(e -> mesmoPar(e, origemId, destinoId));
         adjacencias.get(origemId).removeIf(e -> mesmoPar(e, origemId, destinoId));
         adjacencias.get(destinoId).removeIf(e -> mesmoPar(e, origemId, destinoId));
@@ -100,16 +124,24 @@ public class Rede {
         return lista == null ? List.of() : Collections.unmodifiableList(lista);
     }
 
+    public Enlace buscarEnlace(String origemId, String destinoId) {
+        for (Enlace enlace : enlaces) {
+            if (mesmoPar(enlace, origemId, destinoId)) return enlace;
+        }
+        return null;
+    }
+
     /** Altera um enlace existente sem mudar sua latencia ou largura de banda. */
     public boolean definirEstadoEnlace(String origemId, String destinoId, boolean ativo) {
-        for (Enlace enlace : enlaces) {
-            if (mesmoPar(enlace, origemId, destinoId)) {
-                adicionarEnlace(enlace.origem(), enlace.destino(),
-                        enlace.latenciaMs(), enlace.larguraBandaMbps(), ativo);
-                return true;
-            }
-        }
-        return false;
+        Enlace enlace = buscarEnlace(origemId, destinoId);
+        if (enlace == null) return false;
+        if (enlace.ativo() == ativo) return true;
+        AnaliseImpacto antes = analisarImpacto();
+        substituirEnlace(new Enlace(enlace.origem(), enlace.destino(),
+                enlace.latenciaMs(), enlace.larguraBandaMbps(), ativo));
+        registrarMudanca("Enlace " + enlace.origem() + " ↔ " + enlace.destino()
+                + (ativo ? " restaurado" : " interrompido"), antes);
+        return true;
     }
 
     /** Atualiza o estado de um equipamento ja cadastrado. */
@@ -117,8 +149,73 @@ public class Rede {
         if (status == null) throw new IllegalArgumentException("Status nao pode ser nulo.");
         Equipamento equipamento = buscarEquipamento(id);
         if (equipamento == null) return false;
+        Status anterior = equipamento.getStatus();
+        if (anterior == status) return true;
+        AnaliseImpacto antes = analisarImpacto();
         equipamento.setStatus(status);
+        String descricao = status == Status.OFFLINE ? "Nó " + id + " desativado"
+                : anterior == Status.OFFLINE ? "Nó " + id + " reativado"
+                : "Status do nó " + id + " alterado para " + status;
+        registrarMudanca(descricao, antes);
         return true;
+    }
+
+    /** Define de qual equipamento o acesso sera avaliado. */
+    public void definirReferencia(String id) {
+        if (buscarEquipamento(id) == null) {
+            throw new IllegalArgumentException("Equipamento de referência inexistente: " + id);
+        }
+        referenciaId = id;
+    }
+
+    public String obterReferencia() {
+        return referenciaId;
+    }
+
+    /** Lista equipamentos e setores sem caminho até a referência atual. */
+    public AnaliseImpacto analisarImpacto() {
+        if (referenciaId == null) {
+            return new AnaliseImpacto(null, false, List.of(), List.of());
+        }
+        Set<String> acessiveis = new HashSet<>(percorrerEmLargura(referenciaId));
+        List<String> semAcesso = new ArrayList<>();
+        for (Equipamento equipamento : listarEquipamentos()) {
+            if (!acessiveis.contains(equipamento.getId())) {
+                semAcesso.add(equipamento.getId());
+            }
+        }
+        Collections.sort(semAcesso);
+        return new AnaliseImpacto(referenciaId, equipamentoDisponivel(referenciaId),
+                semAcesso, setoresDos(semAcesso));
+    }
+
+    public List<String> listarHistorico() {
+        return historico.listar();
+    }
+
+    private void registrarMudanca(String descricao, AnaliseImpacto antes) {
+        AnaliseImpacto depois = analisarImpacto();
+        Set<String> afetadosAntes = new HashSet<>(antes.equipamentosSemAcesso());
+        Set<String> afetadosDepois = new HashSet<>(depois.equipamentosSemAcesso());
+        List<String> novosAfetados = depois.equipamentosSemAcesso().stream()
+                .filter(id -> !afetadosAntes.contains(id)).toList();
+        List<String> recuperados = antes.equipamentosSemAcesso().stream()
+                .filter(id -> buscarEquipamento(id) != null && !afetadosDepois.contains(id)).toList();
+        String contexto = referenciaId == null ? "" : " (referência: " + referenciaId + ")";
+        historico.registrar(descricao + contexto, novosAfetados,
+                setoresDos(novosAfetados), recuperados);
+    }
+
+    private List<String> setoresDos(List<String> ids) {
+        Set<String> setores = new TreeSet<>();
+        for (String id : ids) {
+            Equipamento equipamento = buscarEquipamento(id);
+            if (equipamento != null && equipamento.getSetor() != null
+                    && !equipamento.getSetor().isBlank()) {
+                setores.add(equipamento.getSetor());
+            }
+        }
+        return new ArrayList<>(setores);
     }
 
     /** Um enlace so funciona quando ele e seus dois extremos estao ativos. */
@@ -216,6 +313,7 @@ public class Rede {
     }
 
     public boolean removerEquipamento(String id) {
+        AnaliseImpacto antes = analisarImpacto();
         Equipamento e = equipamentos.remove(id);
         if (e == null) {
             return false;
@@ -230,6 +328,9 @@ public class Rede {
             if (vizinhos != null) {
                 vizinhos.removeIf(en -> en.origem().equals(id) || en.destino().equals(id));
             }
+        }
+        if (referenciaId != null) {
+            registrarMudanca("Equipamento " + id + " removido", antes);
         }
         return true;
     }

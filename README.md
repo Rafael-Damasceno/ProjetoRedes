@@ -96,16 +96,16 @@ O principal objetivo é desenvolver uma ferramenta capaz de representar e analis
 - [x] Interrupção e restauração de enlaces pela interface, com atualização do diagnóstico.
 - [x] Desativação e reativação de equipamentos pela interface, com atualização dos enlaces e grupos.
 - [x] Detecção automática de pontos únicos de falha após cada alteração da topologia.
+- [x] Análise de equipamentos e setores sem acesso a uma referência selecionável.
+- [x] Histórico persistente de falhas, restaurações, cadastros e remoções, com afetados e recuperados.
 
 ### Planejadas
 
 - [ ] Implementação de DFS (BFS já implementado).
 - [ ] Implementação do algoritmo de Dijkstra.
-- [x] Identificação de componentes conexos.
 - [ ] Cálculo de centralidade de intermediação (*Betweenness Centrality*).
 - [ ] Detecção de ciclos e redundância.
 - [ ] Comparação entre listas e matrizes de adjacência.
-- [ ] Histórico de alterações e eventos da infraestrutura.
 
 ---
 
@@ -188,10 +188,10 @@ O desenvolvimento está organizado em etapas, permitindo a evolução gradual da
 
 - [x] Simulação de falhas em equipamentos.
 - [x] Simulação de interrupções em enlaces.
-- [ ] Propagação e visualização do impacto das falhas.
-- [ ] Identificação automática de setores afetados.
-- [ ] Histórico de eventos e alterações.
-- [ ] Aprimoramento do painel de monitoramento.
+- [x] Propagação e visualização do impacto das falhas.
+- [x] Identificação automática de setores afetados.
+- [x] Histórico de alterações da infraestrutura.
+- [x] Painel com diagnóstico, impacto e histórico.
 
 ---
 
@@ -207,9 +207,11 @@ ProjetoRedes/
 │   ├── Main.java
 │   │
 │   ├── dominio/
+│   │   ├── AnaliseImpacto.java
 │   │   ├── DescobertaRede.java
 │   │   ├── Enlace.java
 │   │   ├── Equipamento.java
+│   │   ├── HistoricoRede.java
 │   │   ├── Rede.java
 │   │   ├── Status.java
 │   │   └── TipoEquipamento.java
@@ -223,6 +225,7 @@ ProjetoRedes/
 │
 ├── tests/
 │   ├── AnaliseConectividadeTest.java
+│   ├── ImpactoHistoricoTest.java
 │   └── PontosUnicosDeFalhaTest.java
 │
 └── README.md
@@ -298,6 +301,14 @@ Na janela, selecione um enlace e clique em **Interromper / restaurar enlace**. O
 
 Para simular a falha de um equipamento, selecione um nó e clique em **Desativar / reativar nó**. O nó fica vermelho, seus enlaces deixam de operar e o painel recalcula os grupos. Por exemplo, desativar `SW-06` isola `AP-04`; clique novamente para restaurar o estado anterior do nó.
 
+### Como funciona a análise de impacto
+
+Selecione uma **referência de acesso** na parte superior da janela. O padrão da rede simulada é `RTR-01`. O programa usa BFS para descobrir quais equipamentos ainda conseguem alcançá-la pelos enlaces operacionais. Os demais, inclusive equipamentos offline, são listados como **sem acesso**, junto com seus setores. Um contorno roxo marca esses equipamentos no mapa.
+
+Ao desativar `SW-06`, `AP-04` perde acesso a `RTR-01`; o painel mostra `AP-04` e `SW-06` como afetados e o `Setor B` como setor afetado. Se a referência escolhida ficar offline, todos os equipamentos ficam sem acesso a ela.
+
+A aba **Histórico** registra falhas, restaurações e alterações de cadastro e topologia com data, hora, equipamentos que **acabaram de perder acesso**, setores correspondentes e equipamentos recuperados. A descoberta inicial da rede simulada ocorre antes da escolha da referência e não gera eventos de cadastro. O arquivo `data/historico.txt` é mantido entre execuções locais e não é enviado ao GitHub. A topologia simulada é recriada ao abrir o programa; o histórico guarda os eventos anteriores.
+
 ### Como são encontrados os pontos únicos de falha
 
 1. O programa usa BFS para contar os grupos conectados pelos enlaces ativos.
@@ -311,9 +322,10 @@ Na topologia inicial, `RTR-01` e `SW-06` são pontos únicos de falha. Eles apar
 Após compilar a aplicação:
 
 ```bash
-javac -cp bin -d bin tests/AnaliseConectividadeTest.java tests/PontosUnicosDeFalhaTest.java
+javac -cp bin -d bin tests/AnaliseConectividadeTest.java tests/PontosUnicosDeFalhaTest.java tests/ImpactoHistoricoTest.java
 java -cp bin AnaliseConectividadeTest
 java -cp bin PontosUnicosDeFalhaTest
+java -cp bin ImpactoHistoricoTest
 ```
 
 ### Executando pelo VS Code

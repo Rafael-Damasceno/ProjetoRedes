@@ -7,13 +7,14 @@ import estruturas.TabelaHash;
 import ui.VisualizadorTopologia;
 
 import java.util.Comparator;
+import java.nio.file.Path;
 
 /**
  * Demonstracao do escopo: descoberta + modelo + tabela hash + min-heap + topologia grafica.
  */
 public class Main {
     public static void main(String[] args) {
-        Rede rede = new Rede("Rede Campus");
+        Rede rede = new Rede("Rede Campus", Path.of("data", "historico.txt"));
 
         // 1. Descoberta automatica de equipamentos e enlaces
         DescobertaRede descoberta = new DescobertaRede();

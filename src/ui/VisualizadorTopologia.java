@@ -1,6 +1,7 @@
 package ui;
 
 import dominio.Enlace;
+import dominio.AnaliseImpacto;
 import dominio.Equipamento;
 import dominio.Rede;
 import dominio.Status;
@@ -12,7 +13,9 @@ import javax.swing.JComboBox;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JScrollPane;
 import javax.swing.SwingUtilities;
+import javax.swing.JTabbedPane;
 import javax.swing.JTextArea;
 import java.awt.BasicStroke;
 import java.awt.BorderLayout;
@@ -27,6 +30,7 @@ import java.awt.Point;
 import java.awt.RenderingHints;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.io.UncheckedIOException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -42,7 +46,9 @@ public class VisualizadorTopologia extends JPanel {
     private final Map<String, Point> posicoes = new HashMap<>();
     private final JLabel barraStatus;
     private final JTextArea diagnostico = new JTextArea();
+    private final JTextArea historico = new JTextArea();
     private Set<String> pontosCriticos = Set.of();
+    private Set<String> semAcesso = Set.of();
 
     private String noSelecionado = null;
     private String noArrastado = null;
@@ -61,13 +67,21 @@ public class VisualizadorTopologia extends JPanel {
         diagnostico.setWrapStyleWord(true);
         diagnostico.setFont(new Font("SansSerif", Font.PLAIN, 13));
         diagnostico.setBackground(new Color(245, 247, 250));
+        historico.setEditable(false);
+        historico.setLineWrap(true);
+        historico.setWrapStyleWord(true);
+        historico.setFont(new Font("SansSerif", Font.PLAIN, 12));
+        historico.setBackground(new Color(245, 247, 250));
         atualizarDiagnostico();
+        atualizarHistorico();
     }
 
     private void atualizarDiagnostico() {
         List<List<String>> componentes = rede.componentesConexos();
         List<String> criticos = rede.pontosUnicosDeFalha();
         pontosCriticos = Set.copyOf(criticos);
+        AnaliseImpacto impacto = rede.analisarImpacto();
+        semAcesso = Set.copyOf(impacto.equipamentosSemAcesso());
         List<String> offline = rede.listarEquipamentos().stream()
                 .filter(e -> e.getStatus() == Status.OFFLINE)
                 .map(Equipamento::getId).sorted().toList();
@@ -87,9 +101,41 @@ public class VisualizadorTopologia extends JPanel {
                 .append(offline.isEmpty() ? "nenhum" : String.join(", ", offline))
                 .append("\n\nPontos únicos de falha: ")
                 .append(criticos.isEmpty() ? "nenhum" : String.join(", ", criticos))
-                .append("\n\nContorno amarelo indica ponto crítico.")
+                .append("\n\nREFERÊNCIA DE ACESSO: ")
+                .append(impacto.referencia() == null ? "não definida" : impacto.referencia())
+                .append(impacto.referencia() != null && !impacto.referenciaDisponivel()
+                        ? " (offline)" : "")
+                .append("\nSem acesso: ")
+                .append(impacto.equipamentosSemAcesso().isEmpty()
+                        ? "nenhum" : String.join(", ", impacto.equipamentosSemAcesso()))
+                .append("\nSetores afetados: ")
+                .append(impacto.setoresAfetados().isEmpty()
+                        ? "nenhum" : String.join(", ", impacto.setoresAfetados()))
+                .append("\n\nContorno amarelo: ponto crítico.")
+                .append("\nContorno roxo: sem acesso à referência.")
                 .append("\nNós offline são excluídos dos grupos.");
         diagnostico.setText(texto.toString());
+        diagnostico.setCaretPosition(0);
+    }
+
+    private void atualizarHistorico() {
+        List<String> eventos = rede.listarHistorico();
+        if (eventos.isEmpty()) {
+            historico.setText("Nenhuma falha ou restauração registrada.");
+        } else {
+            StringBuilder texto = new StringBuilder();
+            for (int i = eventos.size() - 1; i >= 0; i--) {
+                texto.append(eventos.get(i)).append("\n\n");
+            }
+            historico.setText(texto.toString());
+        }
+        historico.setCaretPosition(0);
+    }
+
+    private void atualizarPainel() {
+        atualizarDiagnostico();
+        atualizarHistorico();
+        repaint();
     }
 
     private void calcularLayoutCircular(int largura, int altura) {
@@ -260,6 +306,14 @@ public class VisualizadorTopologia extends JPanel {
             g2.fillOval(p.x - RAIO_NO - 7, p.y - RAIO_NO - 7, (RAIO_NO + 7) * 2, (RAIO_NO + 7) * 2);
         }
 
+        if (semAcesso.contains(eq.getId())) {
+            g2.setColor(new Color(124, 58, 237));
+            g2.setStroke(new BasicStroke(3.0f));
+            g2.drawOval(p.x - RAIO_NO - 9, p.y - RAIO_NO - 9,
+                    (RAIO_NO + 9) * 2, (RAIO_NO + 9) * 2);
+            g2.setStroke(new BasicStroke(1.0f));
+        }
+
         if (pontosCriticos.contains(eq.getId())) {
             g2.setColor(new Color(234, 179, 8));
             g2.setStroke(new BasicStroke(3.0f));
@@ -330,6 +384,12 @@ public class VisualizadorTopologia extends JPanel {
             status.setBorder(BorderFactory.createEmptyBorder(6, 10, 6, 10));
             status.setFont(new Font("SansSerif", Font.PLAIN, 12));
 
+            String referenciaInicial = rede.listarEquipamentos().stream()
+                    .filter(e -> e.getTipo() == TipoEquipamento.ROTEADOR)
+                    .map(Equipamento::getId).sorted().findFirst()
+                    .orElseGet(() -> rede.listarEquipamentos().stream()
+                            .map(Equipamento::getId).sorted().findFirst().orElse(null));
+            if (referenciaInicial != null) rede.definirReferencia(referenciaInicial);
             VisualizadorTopologia painel = new VisualizadorTopologia(rede, status);
             List<Enlace> opcoesEnlaces = List.copyOf(rede.listarEnlaces());
             JComboBox<String> seletor = new JComboBox<>();
@@ -342,18 +402,16 @@ public class VisualizadorTopologia extends JPanel {
                 int indice = seletor.getSelectedIndex();
                 if (indice < 0) return;
                 Enlace escolhido = opcoesEnlaces.get(indice);
-                Enlace atual = rede.listarEnlaces().stream()
-                        .filter(e -> (e.origem().equals(escolhido.origem())
-                                && e.destino().equals(escolhido.destino()))
-                                || (e.origem().equals(escolhido.destino())
-                                && e.destino().equals(escolhido.origem())))
-                        .findFirst().orElse(null);
+                Enlace atual = rede.buscarEnlace(escolhido.origem(), escolhido.destino());
                 if (atual == null) return;
-                rede.definirEstadoEnlace(atual.origem(), atual.destino(), !atual.ativo());
-                painel.atualizarDiagnostico();
-                painel.repaint();
-                status.setText(" Enlace " + atual.origem() + " ↔ " + atual.destino()
-                        + (atual.ativo() ? " interrompido." : " restaurado."));
+                try {
+                    rede.definirEstadoEnlace(atual.origem(), atual.destino(), !atual.ativo());
+                    status.setText(" Enlace " + atual.origem() + " ↔ " + atual.destino()
+                            + (atual.ativo() ? " interrompido." : " restaurado."));
+                } catch (UncheckedIOException erro) {
+                    status.setText(" Falha ao salvar histórico: " + erro.getMessage());
+                }
+                painel.atualizarPainel();
             });
 
             JComboBox<String> seletorNo = new JComboBox<>();
@@ -367,16 +425,33 @@ public class VisualizadorTopologia extends JPanel {
                 Equipamento equipamento = rede.buscarEquipamento(id);
                 if (equipamento == null) return;
                 boolean estavaOffline = equipamento.getStatus() == Status.OFFLINE;
-                if (estavaOffline) {
-                    rede.definirStatusEquipamento(id, statusAntesFalha.getOrDefault(id, Status.ONLINE));
-                    statusAntesFalha.remove(id);
-                } else {
-                    statusAntesFalha.put(id, equipamento.getStatus());
-                    rede.definirStatusEquipamento(id, Status.OFFLINE);
+                try {
+                    if (estavaOffline) {
+                        Status anterior = statusAntesFalha.getOrDefault(id, Status.ONLINE);
+                        statusAntesFalha.remove(id);
+                        rede.definirStatusEquipamento(id, anterior);
+                    } else {
+                        statusAntesFalha.put(id, equipamento.getStatus());
+                        rede.definirStatusEquipamento(id, Status.OFFLINE);
+                    }
+                    status.setText(" Nó " + id + (estavaOffline ? " reativado." : " desativado."));
+                } catch (UncheckedIOException erro) {
+                    status.setText(" Falha ao salvar histórico: " + erro.getMessage());
                 }
+                painel.atualizarPainel();
+            });
+
+            JComboBox<String> seletorReferencia = new JComboBox<>();
+            rede.listarEquipamentos().stream().map(Equipamento::getId).sorted()
+                    .forEach(seletorReferencia::addItem);
+            if (referenciaInicial != null) seletorReferencia.setSelectedItem(referenciaInicial);
+            seletorReferencia.addActionListener(evento -> {
+                String id = (String) seletorReferencia.getSelectedItem();
+                if (id == null) return;
+                rede.definirReferencia(id);
                 painel.atualizarDiagnostico();
                 painel.repaint();
-                status.setText(" Nó " + id + (estavaOffline ? " reativado." : " desativado."));
+                status.setText(" Referência de acesso: " + id);
             });
 
             JPanel controleEnlace = new JPanel();
@@ -387,13 +462,21 @@ public class VisualizadorTopologia extends JPanel {
             controleNo.add(new JLabel("Nó:"));
             controleNo.add(seletorNo);
             controleNo.add(alternarNo);
-            JPanel controles = new JPanel(new GridLayout(2, 1));
+            JPanel controleReferencia = new JPanel();
+            controleReferencia.add(new JLabel("Referência de acesso:"));
+            controleReferencia.add(seletorReferencia);
+            JPanel controles = new JPanel(new GridLayout(3, 1));
             controles.add(controleEnlace);
             controles.add(controleNo);
+            controles.add(controleReferencia);
             JPanel lateral = new JPanel(new BorderLayout());
             lateral.setPreferredSize(new Dimension(270, 640));
             lateral.setBorder(BorderFactory.createEmptyBorder(20, 12, 12, 12));
-            lateral.add(painel.diagnostico, BorderLayout.CENTER);
+            JTabbedPane abas = new JTabbedPane();
+            abas.addTab("Diagnóstico", new JScrollPane(painel.diagnostico));
+            abas.addTab("Histórico", new JScrollPane(painel.historico));
+            abas.setSelectedIndex(0);
+            lateral.add(abas, BorderLayout.CENTER);
 
             frame.add(controles, BorderLayout.NORTH);
             frame.add(painel, BorderLayout.CENTER);
