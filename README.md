@@ -92,17 +92,19 @@ O principal objetivo é desenvolver uma ferramenta capaz de representar e analis
 - [x] Simulação de descoberta de vizinhança (LLDP/CDP).
 - [x] Visualização gráfica interativa da topologia.
 - [x] Identificação visual de equipamentos e enlaces inativos.
+- [x] Percurso BFS e identificação de componentes conexos considerando equipamentos disponíveis e enlaces ativos.
+- [x] Interrupção e restauração de enlaces pela interface, com atualização do diagnóstico.
+- [x] Desativação e reativação de equipamentos pela interface, com atualização dos enlaces e grupos.
 
 ### Planejadas
 
-- [ ] Implementação de BFS e DFS.
+- [ ] Implementação de DFS (BFS já implementado).
 - [ ] Implementação do algoritmo de Dijkstra.
-- [ ] Identificação de componentes conexos.
+- [x] Identificação de componentes conexos.
 - [ ] Detecção de pontos únicos de falha (SPOF).
 - [ ] Cálculo de centralidade de intermediação (*Betweenness Centrality*).
 - [ ] Detecção de ciclos e redundância.
 - [ ] Comparação entre listas e matrizes de adjacência.
-- [ ] Simulação interativa de falhas.
 - [ ] Histórico de alterações e eventos da infraestrutura.
 
 ---
@@ -173,19 +175,19 @@ O desenvolvimento está organizado em etapas, permitindo a evolução gradual da
 
 - [ ] Suporte a grafos direcionados e não direcionados.
 - [ ] Implementação de matriz de adjacência.
-- [ ] Implementação de BFS e DFS.
+- [ ] Implementação de DFS (BFS já implementado).
 - [ ] Implementação de Dijkstra.
-- [ ] Identificação de componentes conexos.
+- [x] Identificação de componentes conexos.
 - [ ] Detecção de pontos únicos de falha.
 - [ ] Análise de centralidade.
 - [ ] Detecção de ciclos e redundância.
 
 ### Entrega 3 - Simulação e Monitoramento Avançado
 
-<sub><strong>STATUS: PLANEJADA</strong></sub>
+<sub><strong>STATUS: EM DESENVOLVIMENTO</strong></sub>
 
-- [ ] Simulação de falhas em equipamentos.
-- [ ] Simulação de interrupções em enlaces.
+- [x] Simulação de falhas em equipamentos.
+- [x] Simulação de interrupções em enlaces.
 - [ ] Propagação e visualização do impacto das falhas.
 - [ ] Identificação automática de setores afetados.
 - [ ] Histórico de eventos e alterações.
@@ -218,6 +220,9 @@ ProjetoRedes/
 │   │
 │   └── ui/
 │       └── VisualizadorTopologia.java
+│
+├── tests/
+│   └── AnaliseConectividadeTest.java
 │
 └── README.md
 ```
@@ -258,7 +263,7 @@ Antes de executar o projeto, certifique-se de possuir:
 ### 1. Clone o repositório
 
 ```bash
-git clone URL_DO_REPOSITORIO
+git clone https://github.com/Rafael-Damasceno/ProjetoRedes.git
 ```
 
 ### 2. Acesse a pasta do projeto
@@ -275,10 +280,30 @@ Na raiz do projeto, execute:
 javac -d bin src/estruturas/*.java src/dominio/*.java src/ui/*.java src/Main.java
 ```
 
+No PowerShell, use:
+
+```powershell
+New-Item -ItemType Directory -Path bin -Force | Out-Null
+javac -d bin (Get-ChildItem src -Recurse -Filter *.java).FullName
+```
+
 ### 4. Execute o programa
 
 ```bash
 java -cp bin Main
+```
+
+Na janela, selecione um enlace e clique em **Interromper / restaurar enlace**. O painel à direita mostra os componentes conexos calculados por BFS. Para observar a separação da rede simulada, interrompa `RTR-01 ↔ SW-06`: `SW-06` e `AP-04` formam um segundo grupo. Clique novamente para restaurar.
+
+Para simular a falha de um equipamento, selecione um nó e clique em **Desativar / reativar nó**. O nó fica vermelho, seus enlaces deixam de operar e o painel recalcula os grupos. Por exemplo, desativar `SW-06` isola `AP-04`; clique novamente para restaurar o estado anterior do nó.
+
+### Testar a análise de conectividade
+
+Após compilar a aplicação:
+
+```bash
+javac -cp bin -d bin tests/AnaliseConectividadeTest.java
+java -cp bin AnaliseConectividadeTest
 ```
 
 ### Executando pelo VS Code

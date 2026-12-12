@@ -7,10 +7,13 @@ import dominio.Status;
 import dominio.TipoEquipamento;
 
 import javax.swing.BorderFactory;
+import javax.swing.JButton;
+import javax.swing.JComboBox;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
+import javax.swing.JTextArea;
 import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.Color;
@@ -19,6 +22,7 @@ import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.GridLayout;
 import java.awt.Point;
 import java.awt.RenderingHints;
 import java.awt.event.MouseAdapter;
@@ -36,6 +40,7 @@ public class VisualizadorTopologia extends JPanel {
     private final Rede rede;
     private final Map<String, Point> posicoes = new HashMap<>();
     private final JLabel barraStatus;
+    private final JTextArea diagnostico = new JTextArea();
 
     private String noSelecionado = null;
     private String noArrastado = null;
@@ -49,6 +54,35 @@ public class VisualizadorTopologia extends JPanel {
 
         calcularLayoutCircular(960, 600);
         configurarInteracaoMouse();
+        diagnostico.setEditable(false);
+        diagnostico.setLineWrap(true);
+        diagnostico.setWrapStyleWord(true);
+        diagnostico.setFont(new Font("SansSerif", Font.PLAIN, 13));
+        diagnostico.setBackground(new Color(245, 247, 250));
+        atualizarDiagnostico();
+    }
+
+    private void atualizarDiagnostico() {
+        List<List<String>> componentes = rede.componentesConexos();
+        List<String> offline = rede.listarEquipamentos().stream()
+                .filter(e -> e.getStatus() == Status.OFFLINE)
+                .map(Equipamento::getId).sorted().toList();
+        StringBuilder texto = new StringBuilder("ANÁLISE DE CONECTIVIDADE\n\n");
+        texto.append(componentes.size()).append(componentes.size() == 1
+                ? " componente conexo\n" : " componentes conexos\n");
+        if (componentes.isEmpty()) {
+            texto.append("Nenhum equipamento disponível.\n");
+        }
+        for (int i = 0; i < componentes.size(); i++) {
+            List<String> grupo = componentes.get(i);
+            texto.append("\nGrupo ").append(i + 1).append(" (")
+                    .append(grupo.size()).append("): ")
+                    .append(String.join(", ", grupo)).append('\n');
+        }
+        texto.append("\nNós offline: ")
+                .append(offline.isEmpty() ? "nenhum" : String.join(", ", offline))
+                .append("\n\nNós offline são excluídos dos grupos.");
+        diagnostico.setText(texto.toString());
     }
 
     private void calcularLayoutCircular(int largura, int altura) {
@@ -176,12 +210,14 @@ public class VisualizadorTopologia extends JPanel {
     }
 
     private void desenharEnlace(Graphics2D g2, Enlace enlace, Point p1, Point p2) {
-        if (enlace.ativo()) {
+        boolean operacional = rede.enlaceOperacional(enlace);
+        boolean noOffline = enlace.ativo() && !operacional;
+        if (operacional) {
             g2.setColor(new Color(100, 116, 139));
             float espessura = enlace.larguraBandaMbps() >= 10000 ? 3.2f : 2.0f;
             g2.setStroke(new BasicStroke(espessura));
         } else {
-            g2.setColor(new Color(220, 38, 38));
+            g2.setColor(noOffline ? new Color(148, 163, 184) : new Color(220, 38, 38));
             g2.setStroke(new BasicStroke(2.0f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER,
                     10.0f, new float[]{8.0f, 6.0f}, 0.0f));
         }
@@ -192,9 +228,9 @@ public class VisualizadorTopologia extends JPanel {
         // Etiqueta no meio da linha com latencia e banda
         int midX = (p1.x + p2.x) / 2;
         int midY = (p1.y + p2.y) / 2;
-        String rotulo = enlace.ativo()
+        String rotulo = operacional
                 ? String.format("%.1fms | %dMbps", enlace.latenciaMs(), (int) enlace.larguraBandaMbps())
-                : "INATIVO";
+                : noOffline ? "NÓ OFFLINE" : "INATIVO";
 
         g2.setFont(new Font("SansSerif", Font.BOLD, 11));
         FontMetrics fm = g2.getFontMetrics();
@@ -203,7 +239,8 @@ public class VisualizadorTopologia extends JPanel {
 
         g2.setColor(new Color(255, 255, 255, 230));
         g2.fillRoundRect(midX - w / 2, midY - h / 2, w, h, 6, 6);
-        g2.setColor(enlace.ativo() ? new Color(51, 65, 85) : new Color(185, 28, 28));
+        g2.setColor(operacional ? new Color(51, 65, 85)
+                : noOffline ? new Color(71, 85, 105) : new Color(185, 28, 28));
         g2.drawString(rotulo, midX - w / 2 + 4, midY + fm.getAscent() / 2 - 2);
     }
 
@@ -279,7 +316,73 @@ public class VisualizadorTopologia extends JPanel {
             status.setFont(new Font("SansSerif", Font.PLAIN, 12));
 
             VisualizadorTopologia painel = new VisualizadorTopologia(rede, status);
+            List<Enlace> opcoesEnlaces = List.copyOf(rede.listarEnlaces());
+            JComboBox<String> seletor = new JComboBox<>();
+            for (Enlace enlace : opcoesEnlaces) {
+                seletor.addItem(enlace.origem() + " ↔ " + enlace.destino());
+            }
+            JButton alternar = new JButton("Interromper / restaurar enlace");
+            alternar.setEnabled(!opcoesEnlaces.isEmpty());
+            alternar.addActionListener(evento -> {
+                int indice = seletor.getSelectedIndex();
+                if (indice < 0) return;
+                Enlace escolhido = opcoesEnlaces.get(indice);
+                Enlace atual = rede.listarEnlaces().stream()
+                        .filter(e -> (e.origem().equals(escolhido.origem())
+                                && e.destino().equals(escolhido.destino()))
+                                || (e.origem().equals(escolhido.destino())
+                                && e.destino().equals(escolhido.origem())))
+                        .findFirst().orElse(null);
+                if (atual == null) return;
+                rede.definirEstadoEnlace(atual.origem(), atual.destino(), !atual.ativo());
+                painel.atualizarDiagnostico();
+                painel.repaint();
+                status.setText(" Enlace " + atual.origem() + " ↔ " + atual.destino()
+                        + (atual.ativo() ? " interrompido." : " restaurado."));
+            });
+
+            JComboBox<String> seletorNo = new JComboBox<>();
+            rede.listarEquipamentos().stream().map(Equipamento::getId).sorted()
+                    .forEach(seletorNo::addItem);
+            Map<String, Status> statusAntesFalha = new HashMap<>();
+            JButton alternarNo = new JButton("Desativar / reativar nó");
+            alternarNo.setEnabled(seletorNo.getItemCount() > 0);
+            alternarNo.addActionListener(evento -> {
+                String id = (String) seletorNo.getSelectedItem();
+                Equipamento equipamento = rede.buscarEquipamento(id);
+                if (equipamento == null) return;
+                boolean estavaOffline = equipamento.getStatus() == Status.OFFLINE;
+                if (estavaOffline) {
+                    rede.definirStatusEquipamento(id, statusAntesFalha.getOrDefault(id, Status.ONLINE));
+                    statusAntesFalha.remove(id);
+                } else {
+                    statusAntesFalha.put(id, equipamento.getStatus());
+                    rede.definirStatusEquipamento(id, Status.OFFLINE);
+                }
+                painel.atualizarDiagnostico();
+                painel.repaint();
+                status.setText(" Nó " + id + (estavaOffline ? " reativado." : " desativado."));
+            });
+
+            JPanel controleEnlace = new JPanel();
+            controleEnlace.add(new JLabel("Enlace:"));
+            controleEnlace.add(seletor);
+            controleEnlace.add(alternar);
+            JPanel controleNo = new JPanel();
+            controleNo.add(new JLabel("Nó:"));
+            controleNo.add(seletorNo);
+            controleNo.add(alternarNo);
+            JPanel controles = new JPanel(new GridLayout(2, 1));
+            controles.add(controleEnlace);
+            controles.add(controleNo);
+            JPanel lateral = new JPanel(new BorderLayout());
+            lateral.setPreferredSize(new Dimension(270, 640));
+            lateral.setBorder(BorderFactory.createEmptyBorder(20, 12, 12, 12));
+            lateral.add(painel.diagnostico, BorderLayout.CENTER);
+
+            frame.add(controles, BorderLayout.NORTH);
             frame.add(painel, BorderLayout.CENTER);
+            frame.add(lateral, BorderLayout.EAST);
             frame.add(status, BorderLayout.SOUTH);
 
             frame.pack();

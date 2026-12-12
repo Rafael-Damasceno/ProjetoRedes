@@ -5,7 +5,9 @@ import estruturas.TabelaHash;
 import dominio.Enlace;
 
 import java.util.ArrayList;
+import java.util.ArrayDeque;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.NoSuchElementException;
@@ -96,6 +98,87 @@ public class Rede {
     public List<Enlace> obterEnlacesDoEquipamento(String id) {
         List<Enlace> lista = adjacencias.get(id);
         return lista == null ? List.of() : Collections.unmodifiableList(lista);
+    }
+
+    /** Altera um enlace existente sem mudar sua latencia ou largura de banda. */
+    public boolean definirEstadoEnlace(String origemId, String destinoId, boolean ativo) {
+        for (Enlace enlace : enlaces) {
+            if (mesmoPar(enlace, origemId, destinoId)) {
+                adicionarEnlace(enlace.origem(), enlace.destino(),
+                        enlace.latenciaMs(), enlace.larguraBandaMbps(), ativo);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Atualiza o estado de um equipamento ja cadastrado. */
+    public boolean definirStatusEquipamento(String id, Status status) {
+        if (status == null) throw new IllegalArgumentException("Status nao pode ser nulo.");
+        Equipamento equipamento = buscarEquipamento(id);
+        if (equipamento == null) return false;
+        equipamento.setStatus(status);
+        return true;
+    }
+
+    /** Um enlace so funciona quando ele e seus dois extremos estao ativos. */
+    public boolean enlaceOperacional(Enlace enlace) {
+        return enlace != null && enlace.ativo()
+                && equipamentoDisponivel(enlace.origem())
+                && equipamentoDisponivel(enlace.destino());
+    }
+
+    /** Percorre por BFS somente equipamentos online/degradados e enlaces ativos. */
+    public List<String> percorrerEmLargura(String origemId) {
+        if (!equipamentoDisponivel(origemId)) {
+            return List.of();
+        }
+        Set<String> visitados = new HashSet<>();
+        List<String> ordem = new ArrayList<>();
+        ArrayDeque<String> fila = new ArrayDeque<>();
+        visitados.add(origemId);
+        fila.add(origemId);
+
+        while (!fila.isEmpty()) {
+            String atual = fila.remove();
+            ordem.add(atual);
+            for (Enlace enlace : obterEnlacesDoEquipamento(atual)) {
+                if (!enlaceOperacional(enlace)) continue;
+                String vizinho = enlace.origem().equals(atual)
+                        ? enlace.destino() : enlace.origem();
+                if (equipamentoDisponivel(vizinho) && visitados.add(vizinho)) {
+                    fila.add(vizinho);
+                }
+            }
+        }
+        return ordem;
+    }
+
+    /** Grupos de equipamentos disponiveis que conseguem se comunicar. */
+    public List<List<String>> componentesConexos() {
+        List<String> ids = new ArrayList<>();
+        for (Equipamento equipamento : listarEquipamentos()) {
+            if (equipamentoDisponivel(equipamento.getId())) {
+                ids.add(equipamento.getId());
+            }
+        }
+        Collections.sort(ids);
+
+        List<List<String>> componentes = new ArrayList<>();
+        Set<String> visitados = new HashSet<>();
+        for (String id : ids) {
+            if (visitados.contains(id)) continue;
+            List<String> componente = new ArrayList<>(percorrerEmLargura(id));
+            Collections.sort(componente);
+            visitados.addAll(componente);
+            componentes.add(componente);
+        }
+        return componentes;
+    }
+
+    private boolean equipamentoDisponivel(String id) {
+        Equipamento equipamento = equipamentos.get(id);
+        return equipamento != null && equipamento.getStatus() != Status.OFFLINE;
     }
 
     public Equipamento buscarEquipamento(String id) {
