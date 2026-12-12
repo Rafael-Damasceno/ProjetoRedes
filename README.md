@@ -95,13 +95,13 @@ O principal objetivo é desenvolver uma ferramenta capaz de representar e analis
 - [x] Percurso BFS e identificação de componentes conexos considerando equipamentos disponíveis e enlaces ativos.
 - [x] Interrupção e restauração de enlaces pela interface, com atualização do diagnóstico.
 - [x] Desativação e reativação de equipamentos pela interface, com atualização dos enlaces e grupos.
+- [x] Detecção automática de pontos únicos de falha após cada alteração da topologia.
 
 ### Planejadas
 
 - [ ] Implementação de DFS (BFS já implementado).
 - [ ] Implementação do algoritmo de Dijkstra.
 - [x] Identificação de componentes conexos.
-- [ ] Detecção de pontos únicos de falha (SPOF).
 - [ ] Cálculo de centralidade de intermediação (*Betweenness Centrality*).
 - [ ] Detecção de ciclos e redundância.
 - [ ] Comparação entre listas e matrizes de adjacência.
@@ -178,7 +178,7 @@ O desenvolvimento está organizado em etapas, permitindo a evolução gradual da
 - [ ] Implementação de DFS (BFS já implementado).
 - [ ] Implementação de Dijkstra.
 - [x] Identificação de componentes conexos.
-- [ ] Detecção de pontos únicos de falha.
+- [x] Detecção de pontos únicos de falha.
 - [ ] Análise de centralidade.
 - [ ] Detecção de ciclos e redundância.
 
@@ -222,7 +222,8 @@ ProjetoRedes/
 │       └── VisualizadorTopologia.java
 │
 ├── tests/
-│   └── AnaliseConectividadeTest.java
+│   ├── AnaliseConectividadeTest.java
+│   └── PontosUnicosDeFalhaTest.java
 │
 └── README.md
 ```
@@ -297,13 +298,22 @@ Na janela, selecione um enlace e clique em **Interromper / restaurar enlace**. O
 
 Para simular a falha de um equipamento, selecione um nó e clique em **Desativar / reativar nó**. O nó fica vermelho, seus enlaces deixam de operar e o painel recalcula os grupos. Por exemplo, desativar `SW-06` isola `AP-04`; clique novamente para restaurar o estado anterior do nó.
 
+### Como são encontrados os pontos únicos de falha
+
+1. O programa usa BFS para contar os grupos conectados pelos enlaces ativos.
+2. Para cada equipamento disponível, calcula novamente os grupos **como se aquele nó fosse removido**. A rede exibida não é modificada durante esse cálculo.
+3. Se a remoção aumentar o número de grupos, o equipamento é um ponto único de falha.
+
+Na topologia inicial, `RTR-01` e `SW-06` são pontos únicos de falha. Eles aparecem com contorno amarelo e são listados no painel lateral. A análise é refeita automaticamente quando um nó ou enlace é desativado ou restaurado. Esse método é simples de explicar e adequado à topologia de demonstração; para redes muito grandes, um algoritmo de pontos de articulação por DFS seria mais eficiente.
+
 ### Testar a análise de conectividade
 
 Após compilar a aplicação:
 
 ```bash
-javac -cp bin -d bin tests/AnaliseConectividadeTest.java
+javac -cp bin -d bin tests/AnaliseConectividadeTest.java tests/PontosUnicosDeFalhaTest.java
 java -cp bin AnaliseConectividadeTest
+java -cp bin PontosUnicosDeFalhaTest
 ```
 
 ### Executando pelo VS Code

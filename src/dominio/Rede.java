@@ -130,7 +130,11 @@ public class Rede {
 
     /** Percorre por BFS somente equipamentos online/degradados e enlaces ativos. */
     public List<String> percorrerEmLargura(String origemId) {
-        if (!equipamentoDisponivel(origemId)) {
+        return percorrerEmLargura(origemId, null);
+    }
+
+    private List<String> percorrerEmLargura(String origemId, String idExcluido) {
+        if (!equipamentoDisponivel(origemId) || origemId.equals(idExcluido)) {
             return List.of();
         }
         Set<String> visitados = new HashSet<>();
@@ -146,7 +150,8 @@ public class Rede {
                 if (!enlaceOperacional(enlace)) continue;
                 String vizinho = enlace.origem().equals(atual)
                         ? enlace.destino() : enlace.origem();
-                if (equipamentoDisponivel(vizinho) && visitados.add(vizinho)) {
+                if (!vizinho.equals(idExcluido)
+                        && equipamentoDisponivel(vizinho) && visitados.add(vizinho)) {
                     fila.add(vizinho);
                 }
             }
@@ -156,9 +161,14 @@ public class Rede {
 
     /** Grupos de equipamentos disponiveis que conseguem se comunicar. */
     public List<List<String>> componentesConexos() {
+        return componentesConexosExcluindo(null);
+    }
+
+    private List<List<String>> componentesConexosExcluindo(String idExcluido) {
         List<String> ids = new ArrayList<>();
         for (Equipamento equipamento : listarEquipamentos()) {
-            if (equipamentoDisponivel(equipamento.getId())) {
+            if (!equipamento.getId().equals(idExcluido)
+                    && equipamentoDisponivel(equipamento.getId())) {
                 ids.add(equipamento.getId());
             }
         }
@@ -168,12 +178,32 @@ public class Rede {
         Set<String> visitados = new HashSet<>();
         for (String id : ids) {
             if (visitados.contains(id)) continue;
-            List<String> componente = new ArrayList<>(percorrerEmLargura(id));
+            List<String> componente = new ArrayList<>(percorrerEmLargura(id, idExcluido));
             Collections.sort(componente);
             visitados.addAll(componente);
             componentes.add(componente);
         }
         return componentes;
+    }
+
+    /**
+     * Um equipamento e ponto unico de falha quando sua remocao hipotetica
+     * aumenta o numero de componentes conexos. A rede real nao e alterada.
+     * Usa BFS para cada candidato; custa O(V * (V log V + E))
+     * incluindo a ordenacao dos resultados.
+     */
+    public List<String> pontosUnicosDeFalha() {
+        int gruposOriginais = componentesConexos().size();
+        List<String> pontosCriticos = new ArrayList<>();
+        for (Equipamento equipamento : listarEquipamentos()) {
+            String id = equipamento.getId();
+            if (equipamentoDisponivel(id)
+                    && componentesConexosExcluindo(id).size() > gruposOriginais) {
+                pontosCriticos.add(id);
+            }
+        }
+        Collections.sort(pontosCriticos);
+        return pontosCriticos;
     }
 
     private boolean equipamentoDisponivel(String id) {

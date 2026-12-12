@@ -30,6 +30,7 @@ import java.awt.event.MouseEvent;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Interface grafica em Java Swing para visualizacao interativa da topologia da Rede.
@@ -41,6 +42,7 @@ public class VisualizadorTopologia extends JPanel {
     private final Map<String, Point> posicoes = new HashMap<>();
     private final JLabel barraStatus;
     private final JTextArea diagnostico = new JTextArea();
+    private Set<String> pontosCriticos = Set.of();
 
     private String noSelecionado = null;
     private String noArrastado = null;
@@ -64,6 +66,8 @@ public class VisualizadorTopologia extends JPanel {
 
     private void atualizarDiagnostico() {
         List<List<String>> componentes = rede.componentesConexos();
+        List<String> criticos = rede.pontosUnicosDeFalha();
+        pontosCriticos = Set.copyOf(criticos);
         List<String> offline = rede.listarEquipamentos().stream()
                 .filter(e -> e.getStatus() == Status.OFFLINE)
                 .map(Equipamento::getId).sorted().toList();
@@ -81,7 +85,10 @@ public class VisualizadorTopologia extends JPanel {
         }
         texto.append("\nNós offline: ")
                 .append(offline.isEmpty() ? "nenhum" : String.join(", ", offline))
-                .append("\n\nNós offline são excluídos dos grupos.");
+                .append("\n\nPontos únicos de falha: ")
+                .append(criticos.isEmpty() ? "nenhum" : String.join(", ", criticos))
+                .append("\n\nContorno amarelo indica ponto crítico.")
+                .append("\nNós offline são excluídos dos grupos.");
         diagnostico.setText(texto.toString());
     }
 
@@ -251,6 +258,14 @@ public class VisualizadorTopologia extends JPanel {
         if (selecionado) {
             g2.setColor(new Color(37, 99, 235, 70));
             g2.fillOval(p.x - RAIO_NO - 7, p.y - RAIO_NO - 7, (RAIO_NO + 7) * 2, (RAIO_NO + 7) * 2);
+        }
+
+        if (pontosCriticos.contains(eq.getId())) {
+            g2.setColor(new Color(234, 179, 8));
+            g2.setStroke(new BasicStroke(3.0f));
+            g2.drawOval(p.x - RAIO_NO - 4, p.y - RAIO_NO - 4,
+                    (RAIO_NO + 4) * 2, (RAIO_NO + 4) * 2);
+            g2.setStroke(new BasicStroke(1.0f));
         }
 
         // Circulo principal
