@@ -276,6 +276,9 @@ public class VisualizadorTopologia extends JPanel {
         }
 
         g2.drawLine(p1.x, p1.y, p2.x, p2.y);
+        if (rede.isDirecionado()) {
+            desenharSeta(g2, p1, p2);
+        }
         g2.setStroke(new BasicStroke(1.0f));
 
         // Etiqueta no meio da linha com latencia e banda
@@ -295,6 +298,27 @@ public class VisualizadorTopologia extends JPanel {
         g2.setColor(operacional ? new Color(51, 65, 85)
                 : noOffline ? new Color(71, 85, 105) : new Color(185, 28, 28));
         g2.drawString(rotulo, midX - w / 2 + 4, midY + fm.getAscent() / 2 - 2);
+    }
+
+    private void desenharSeta(Graphics2D g2, Point p1, Point p2) {
+        double dx = p2.x - p1.x;
+        double dy = p2.y - p1.y;
+        double distancia = Math.hypot(dx, dy);
+        if (distancia <= RAIO_NO * 2) return;
+
+        double angulo = Math.atan2(dy, dx);
+        int pontaX = (int) (p2.x - RAIO_NO * Math.cos(angulo));
+        int pontaY = (int) (p2.y - RAIO_NO * Math.sin(angulo));
+
+        int tamanhoSeta = 11;
+        double abertura = Math.toRadians(25);
+
+        int x1 = (int) (pontaX - tamanhoSeta * Math.cos(angulo - abertura));
+        int y1 = (int) (pontaY - tamanhoSeta * Math.sin(angulo - abertura));
+        int x2 = (int) (pontaX - tamanhoSeta * Math.cos(angulo + abertura));
+        int y2 = (int) (pontaY - tamanhoSeta * Math.sin(angulo + abertura));
+
+        g2.fillPolygon(new int[]{pontaX, x1, x2}, new int[]{pontaY, y1, y2}, 3);
     }
 
     private void desenharEquipamento(Graphics2D g2, Equipamento eq, Point p, boolean selecionado) {
@@ -392,9 +416,10 @@ public class VisualizadorTopologia extends JPanel {
             if (referenciaInicial != null) rede.definirReferencia(referenciaInicial);
             VisualizadorTopologia painel = new VisualizadorTopologia(rede, status);
             List<Enlace> opcoesEnlaces = List.copyOf(rede.listarEnlaces());
+            String seta = rede.isDirecionado() ? " → " : " ↔ ";
             JComboBox<String> seletor = new JComboBox<>();
             for (Enlace enlace : opcoesEnlaces) {
-                seletor.addItem(enlace.origem() + " ↔ " + enlace.destino());
+                seletor.addItem(enlace.origem() + seta + enlace.destino());
             }
             JButton alternar = new JButton("Interromper / restaurar enlace");
             alternar.setEnabled(!opcoesEnlaces.isEmpty());
@@ -406,7 +431,7 @@ public class VisualizadorTopologia extends JPanel {
                 if (atual == null) return;
                 try {
                     rede.definirEstadoEnlace(atual.origem(), atual.destino(), !atual.ativo());
-                    status.setText(" Enlace " + atual.origem() + " ↔ " + atual.destino()
+                    status.setText(" Enlace " + atual.origem() + seta + atual.destino()
                             + (atual.ativo() ? " interrompido." : " restaurado."));
                 } catch (UncheckedIOException erro) {
                     status.setText(" Falha ao salvar histórico: " + erro.getMessage());

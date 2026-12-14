@@ -17,6 +17,7 @@ import java.nio.file.Path;
 
 public class Rede {
     private final String nome;
+    private final boolean direcionado;
     private final TabelaHash<String, Equipamento> equipamentos;
     private final MinHeap<Equipamento> filaPrioridade;
     private final Set<Equipamento> naFila;
@@ -29,11 +30,20 @@ public class Rede {
     private String referenciaId;
 
     public Rede(String nome) {
-        this(nome, null);
+        this(nome, false, null);
+    }
+
+    public Rede(String nome, boolean direcionado) {
+        this(nome, direcionado, null);
     }
 
     public Rede(String nome, Path arquivoHistorico) {
+        this(nome, false, arquivoHistorico);
+    }
+
+    public Rede(String nome, boolean direcionado, Path arquivoHistorico) {
         this.nome = nome;
+        this.direcionado = direcionado;
         this.equipamentos = new TabelaHash<>();
         this.filaPrioridade = new MinHeap<>();
         this.naFila = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -45,6 +55,10 @@ public class Rede {
 
     public String getNome() {
         return nome;
+    }
+
+    public boolean isDirecionado() {
+        return direcionado;
     }
 
     public void cadastrarEquipamento(Equipamento equipamento) {
@@ -93,7 +107,8 @@ public class Rede {
         AnaliseImpacto antes = referenciaId == null ? null : analisarImpacto();
         substituirEnlace(novo);
         if (antes != null) {
-            registrarMudanca("Enlace " + origemId + " ↔ " + destinoId
+            String seta = direcionado ? " → " : " ↔ ";
+            registrarMudanca("Enlace " + origemId + seta + destinoId
                     + (anterior == null ? " cadastrado" : " atualizado"), antes);
         }
     }
@@ -103,14 +118,21 @@ public class Rede {
         String destinoId = novo.destino();
         enlaces.removeIf(e -> mesmoPar(e, origemId, destinoId));
         adjacencias.get(origemId).removeIf(e -> mesmoPar(e, origemId, destinoId));
-        adjacencias.get(destinoId).removeIf(e -> mesmoPar(e, origemId, destinoId));
+        if (!direcionado) {
+            adjacencias.get(destinoId).removeIf(e -> mesmoPar(e, origemId, destinoId));
+        }
 
         enlaces.add(novo);
         adjacencias.get(origemId).add(novo);
-        adjacencias.get(destinoId).add(novo);
+        if (!direcionado) {
+            adjacencias.get(destinoId).add(novo);
+        }
     }
 
     private boolean mesmoPar(Enlace e, String a, String b) {
+        if (direcionado) {
+            return e.origem().equals(a) && e.destino().equals(b);
+        }
         return (e.origem().equals(a) && e.destino().equals(b))
                 || (e.origem().equals(b) && e.destino().equals(a));
     }
@@ -139,7 +161,8 @@ public class Rede {
         AnaliseImpacto antes = analisarImpacto();
         substituirEnlace(new Enlace(enlace.origem(), enlace.destino(),
                 enlace.latenciaMs(), enlace.larguraBandaMbps(), ativo));
-        registrarMudanca("Enlace " + enlace.origem() + " ↔ " + enlace.destino()
+        String seta = direcionado ? " → " : " ↔ ";
+        registrarMudanca("Enlace " + enlace.origem() + seta + enlace.destino()
                 + (ativo ? " restaurado" : " interrompido"), antes);
         return true;
     }
