@@ -43,6 +43,9 @@ The content is organized as follows:
 src/
   dominio/
     AnaliseImpacto.java
+    AnaliseRedundancia.java
+    CaminhoMinimo.java
+    CentralidadeRedundancia.java
     DescobertaRede.java
     Enlace.java
     Equipamento.java
@@ -51,6 +54,7 @@ src/
     Status.java
     TipoEquipamento.java
   estruturas/
+    MatrizAdjacencia.java
     MinHeap.java
     TabelaHash.java
   ui/
@@ -58,7 +62,13 @@ src/
   Main.java
 tests/
   AnaliseConectividadeTest.java
+  BuscaProfundidadeTest.java
+  CaminhoMinimoTest.java
+  CentralidadeTest.java
+  CiclosRedundanciaTest.java
+  GrafoDirecionadoTest.java
   ImpactoHistoricoTest.java
+  MatrizAdjacenciaTest.java
   PontosUnicosDeFalhaTest.java
 .gitignore
 README.md
@@ -66,6 +76,296 @@ README.md
 
 <files>
 This section contains the contents of the repository's files.
+
+<file path="src/dominio/AnaliseRedundancia.java">
+package dominio;
+
+import java.util.List;
+
+/** Resultado da deteccao de ciclos e caminhos redundantes na topologia. */
+public record AnaliseRedundancia(
+        boolean possuiCiclos,
+        List<List<String>> ciclos,
+        List<String> enlacesRedundantes) {
+
+    public AnaliseRedundancia {
+        ciclos = ciclos.stream().map(List::copyOf).toList();
+        enlacesRedundantes = List.copyOf(enlacesRedundantes);
+    }
+}
+</file>
+
+<file path="src/dominio/CaminhoMinimo.java">
+package dominio;
+
+import java.util.List;
+
+/** Resultado do calculo de menor caminho (Dijkstra) entre dois equipamentos. */
+public record CaminhoMinimo(
+        String origem,
+        String destino,
+        boolean encontrado,
+        List<String> caminho,
+        double latenciaTotalMs,
+        int saltos) {
+
+    public CaminhoMinimo {
+        caminho = List.copyOf(caminho);
+    }
+}
+</file>
+
+<file path="src/dominio/CentralidadeRedundancia.java">
+
+</file>
+
+<file path="tests/BuscaProfundidadeTest.java">
+import dominio.Equipamento;
+import dominio.Rede;
+import dominio.Status;
+
+import java.util.List;
+import java.util.Set;
+
+public class BuscaProfundidadeTest {
+    public static void main(String[] args) {
+        Rede rede = new Rede("Arvore DFS");
+        for (String id : List.of("A", "B", "C", "D", "E")) {
+            rede.cadastrarEquipamento(new Equipamento(id));
+        }
+        rede.adicionarEnlace("A", "B", 1, 100, true);
+        rede.adicionarEnlace("A", "C", 1, 100, true);
+        rede.adicionarEnlace("B", "D", 1, 100, true);
+        rede.adicionarEnlace("B", "E", 1, 100, true);
+
+        verificar(rede.percorrerEmProfundidade("A").equals(List.of("A", "B", "D", "E", "C")),
+                "DFS deve aprofundar no ramo B antes de visitar C");
+        verificar(rede.percorrerEmProfundidade("X").isEmpty(),
+                "Origem inexistente deve retornar vazio");
+
+        rede.definirEstadoEnlace("B", "E", false);
+        verificar(rede.percorrerEmProfundidade("A").equals(List.of("A", "B", "D", "C")),
+                "DFS nao deve atravessar enlace inativo");
+
+        rede.definirStatusEquipamento("B", Status.OFFLINE);
+        verificar(rede.percorrerEmProfundidade("A").equals(List.of("A", "C")),
+                "DFS nao deve visitar equipamento offline");
+        verificar(rede.percorrerEmProfundidade("B").isEmpty(),
+                "DFS nao inicia em equipamento offline");
+
+        Rede dir = new Rede("Direcionada DFS", true);
+        dir.cadastrarEquipamento(new Equipamento("1"));
+        dir.cadastrarEquipamento(new Equipamento("2"));
+        dir.cadastrarEquipamento(new Equipamento("3"));
+        dir.adicionarEnlace("1", "2", 1, 100, true);
+        dir.adicionarEnlace("2", "3", 1, 100, true);
+
+        verificar(Set.copyOf(dir.percorrerEmProfundidade("1")).equals(Set.of("1", "2", "3")),
+                "DFS direcionada deve alcancar 1, 2 e 3");
+        verificar(dir.percorrerEmProfundidade("3").equals(List.of("3")),
+                "DFS direcionada deve respeitar sentido dos enlaces");
+
+        System.out.println("OK: DFS, enlaces inativos, no offline e grafo direcionado");
+    }
+
+    private static void verificar(boolean condicao, String mensagem) {
+        if (!condicao) throw new AssertionError(mensagem);
+    }
+}
+</file>
+
+<file path="tests/CaminhoMinimoTest.java">
+import dominio.CaminhoMinimo;
+import dominio.Equipamento;
+import dominio.Rede;
+import dominio.Status;
+
+import java.util.List;
+
+public class CaminhoMinimoTest {
+    public static void main(String[] args) {
+        Rede rede = new Rede("Roteamento Latencia");
+        for (String id : List.of("A", "B", "C", "D")) {
+            rede.cadastrarEquipamento(new Equipamento(id));
+        }
+
+        // Rota direta A-D tem latencia 10.0, mas A-B-C-D soma 4.5
+        rede.adicionarEnlace("A", "D", 10.0, 100, true);
+        rede.adicionarEnlace("A", "B", 1.5, 1000, true);
+        rede.adicionarEnlace("B", "C", 2.0, 1000, true);
+        rede.adicionarEnlace("C", "D", 1.0, 1000, true);
+
+        CaminhoMinimo rota = rede.menorCaminho("A", "D");
+        verificar(rota.encontrado(), "Deve encontrar rota entre A e D");
+        verificar(rota.caminho().equals(List.of("A", "B", "C", "D")),
+                "Dijkstra deve escolher caminho de menor latencia total");
+        verificar(Math.abs(rota.latenciaTotalMs() - 4.5) < 1e-6,
+                "Latencia total deve ser 4.5 ms");
+        verificar(rota.saltos() == 3, "Devem ocorrer 3 saltos");
+
+        // Interrompendo B-C, rota deve cair para o enlace direto A-D
+        rede.definirEstadoEnlace("B", "C", false);
+        CaminhoMinimo alternativa = rede.menorCaminho("A", "D");
+        verificar(alternativa.caminho().equals(List.of("A", "D")),
+                "Deve redirecionar pelo enlace A-D");
+        verificar(Math.abs(alternativa.latenciaTotalMs() - 10.0) < 1e-6,
+                "Latencia alternativa deve ser 10.0 ms");
+
+        // Desativando D, nao deve haver rota
+        rede.definirStatusEquipamento("D", Status.OFFLINE);
+        CaminhoMinimo semRota = rede.menorCaminho("A", "D");
+        verificar(!semRota.encontrado(), "Destino offline nao deve ter caminho");
+        verificar(semRota.caminho().isEmpty(), "Caminho deve ser vazio");
+
+        // Mesmo no de origem e destino
+        CaminhoMinimo proprio = rede.menorCaminho("A", "A");
+        verificar(proprio.encontrado() && proprio.latenciaTotalMs() == 0.0
+                && proprio.caminho().equals(List.of("A")),
+                "Origem igual ao destino deve ter custo zero");
+
+        // Grafo direcionado
+        Rede dir = new Rede("Direcionada", true);
+        dir.cadastrarEquipamento(new Equipamento("X"));
+        dir.cadastrarEquipamento(new Equipamento("Y"));
+        dir.adicionarEnlace("X", "Y", 3.0, 1000, true);
+        verificar(dir.menorCaminho("X", "Y").encontrado(), "X -> Y deve existir");
+        verificar(!dir.menorCaminho("Y", "X").encontrado(), "Y -> X nao deve existir");
+
+        System.out.println("OK: Dijkstra, menor latencia, failover, no offline e direcionado");
+    }
+
+    private static void verificar(boolean condicao, String mensagem) {
+        if (!condicao) throw new AssertionError(mensagem);
+    }
+}
+</file>
+
+<file path="tests/CentralidadeTest.java">
+import dominio.Equipamento;
+import dominio.Rede;
+import dominio.Status;
+
+import java.util.List;
+import java.util.Map;
+
+public class CentralidadeTest {
+    public static void main(String[] args) {
+        Rede estrela = new Rede("Estrela");
+        for (String id : List.of("CORE", "N1", "N2", "N3")) {
+            estrela.cadastrarEquipamento(new Equipamento(id));
+        }
+        estrela.adicionarEnlace("CORE", "N1", 1.0, 1000, true);
+        estrela.adicionarEnlace("CORE", "N2", 1.0, 1000, true);
+        estrela.adicionarEnlace("CORE", "N3", 1.0, 1000, true);
+
+        Map<String, Double> centEstrela = estrela.centralidadeIntermediacao();
+        verificar(Math.abs(centEstrela.get("CORE") - 3.0) < 1e-6,
+                "CORE intermedia os 3 pares entre N1, N2 e N3");
+        verificar(Math.abs(centEstrela.get("N1")) < 1e-6,
+                "Folhas devem ter centralidade zero");
+
+        // Caminho alternativo mais rapido reduz centralidade do no antigo
+        estrela.adicionarEnlace("N1", "N2", 0.5, 1000, true);
+        Map<String, Double> centAtalho = estrela.centralidadeIntermediacao();
+        verificar(Math.abs(centAtalho.get("CORE") - 2.0) < 1e-6,
+                "Atalho N1-N2 reduz intermediacao de CORE para 2.0");
+
+        // No offline nao participa do calculo
+        estrela.definirStatusEquipamento("N3", Status.OFFLINE);
+        Map<String, Double> centOffline = estrela.centralidadeIntermediacao();
+        verificar(!centOffline.containsKey("N3"), "No offline nao aparece na centralidade");
+        verificar(Math.abs(centOffline.get("CORE")) < 1e-6,
+                "Sem N3, CORE nao intermedia mais os pares restantes");
+
+        // Grafo direcionado A -> B -> C
+        Rede dir = new Rede("Linha Direcionada", true);
+        for (String id : List.of("A", "B", "C")) {
+            dir.cadastrarEquipamento(new Equipamento(id));
+        }
+        dir.adicionarEnlace("A", "B", 1.0, 1000, true);
+        dir.adicionarEnlace("B", "C", 1.0, 1000, true);
+
+        Map<String, Double> centDir = dir.centralidadeIntermediacao();
+        verificar(Math.abs(centDir.get("B") - 1.0) < 1e-6,
+                "B intermedia o unico caminho direcionado A -> C");
+        verificar(Math.abs(centDir.get("A")) < 1e-6 && Math.abs(centDir.get("C")) < 1e-6,
+                "Extremos tem centralidade zero");
+
+        System.out.println("OK: centralidade de intermediacao (Brandes) em grafos nao direcionados e direcionados");
+    }
+
+    private static void verificar(boolean condicao, String mensagem) {
+        if (!condicao) throw new AssertionError(mensagem);
+    }
+}
+</file>
+
+<file path="tests/CiclosRedundanciaTest.java">
+import dominio.AnaliseRedundancia;
+import dominio.Equipamento;
+import dominio.Rede;
+import dominio.Status;
+
+import java.util.List;
+
+public class CiclosRedundanciaTest {
+    public static void main(String[] args) {
+        Rede estrela = new Rede("Estrela");
+        for (String id : List.of("CORE", "N1", "N2", "N3")) {
+            estrela.cadastrarEquipamento(new Equipamento(id));
+        }
+        estrela.adicionarEnlace("CORE", "N1", 1.0, 1000, true);
+        estrela.adicionarEnlace("CORE", "N2", 1.0, 1000, true);
+        estrela.adicionarEnlace("CORE", "N3", 1.0, 1000, true);
+
+        AnaliseRedundancia semCiclo = estrela.detectarCiclosERedundancia();
+        verificar(!semCiclo.possuiCiclos(), "Topologia em estrela nao possui ciclos");
+        verificar(semCiclo.enlacesRedundantes().isEmpty(), "Nao ha enlaces redundantes na estrela");
+
+        // Fecha triangulo entre CORE, N1 e N2
+        estrela.adicionarEnlace("N1", "N2", 1.0, 1000, true);
+        AnaliseRedundancia comCiclo = estrela.detectarCiclosERedundancia();
+        verificar(comCiclo.possuiCiclos(), "Anel CORE-N1-N2 deve ser detectado como ciclo");
+        verificar(comCiclo.enlacesRedundantes().size() == 3,
+                "Os 3 enlaces do triangulo possuem rota alternativa");
+
+        // Desativando N2, o ciclo e a redundancia deixam de existir
+        estrela.definirStatusEquipamento("N2", Status.OFFLINE);
+        AnaliseRedundancia posFalha = estrela.detectarCiclosERedundancia();
+        verificar(!posFalha.possuiCiclos(), "Com N2 offline nao ha mais ciclos operacionais");
+        verificar(posFalha.enlacesRedundantes().isEmpty(), "Nao restam enlaces redundantes");
+
+        // Grafo direcionado
+        Rede dir = new Rede("Anel Direcionado", true);
+        for (String id : List.of("A", "B", "C", "D")) {
+            dir.cadastrarEquipamento(new Equipamento(id));
+        }
+        dir.adicionarEnlace("A", "B", 1.0, 1000, true);
+        dir.adicionarEnlace("B", "C", 1.0, 1000, true);
+        verificar(!dir.detectarCiclosERedundancia().possuiCiclos(),
+                "Caminho A->B->C sem retorno nao forma ciclo direcionado");
+
+        dir.adicionarEnlace("C", "A", 1.0, 1000, true);
+        AnaliseRedundancia cicloDir = dir.detectarCiclosERedundancia();
+        verificar(cicloDir.possuiCiclos(), "A->B->C->A deve formar ciclo direcionado");
+        verificar(cicloDir.enlacesRedundantes().isEmpty(),
+                "Ciclo direcionado simples nao oferece rota alternativa no mesmo sentido");
+
+        // Adiciona rota paralela A -> D -> B tornando A -> B redundante
+        dir.adicionarEnlace("A", "D", 1.0, 1000, true);
+        dir.adicionarEnlace("D", "B", 1.0, 1000, true);
+        AnaliseRedundancia redundanciaDir = dir.detectarCiclosERedundancia();
+        verificar(redundanciaDir.enlacesRedundantes().equals(List.of("A → B")),
+                "A -> B passa a ter rota alternativa A -> D -> B");
+
+        System.out.println("OK: deteccao de ciclos por DFS e enlaces redundantes");
+    }
+
+    private static void verificar(boolean condicao, String mensagem) {
+        if (!condicao) throw new AssertionError(mensagem);
+    }
+}
+</file>
 
 <file path="src/dominio/AnaliseImpacto.java">
 package dominio;
@@ -390,6 +690,167 @@ public enum TipoEquipamento {
 }
 </file>
 
+<file path="src/estruturas/MatrizAdjacencia.java">
+package estruturas;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+
+/**
+ * Representacao de grafo por matriz de adjacencia ponderada e rotulada.
+ * Consulta de existencia e peso de aresta em O(1), com consumo de memoria O(V^2).
+ */
+public class MatrizAdjacencia {
+    public static final double SEM_CONEXAO = Double.POSITIVE_INFINITY;
+
+    private final boolean direcionado;
+    private final List<String> vertices;
+    private final TabelaHash<String, Integer> indices;
+    private final double[][] pesos;
+    private final boolean[][] adjacente;
+
+    public MatrizAdjacencia(List<String> idsVertices, boolean direcionado) {
+        if (idsVertices == null) {
+            throw new IllegalArgumentException("Lista de vertices nao pode ser nula.");
+        }
+        this.direcionado = direcionado;
+        this.vertices = List.copyOf(idsVertices);
+        this.indices = new TabelaHash<>(Math.max(16, vertices.size() * 2));
+
+        int n = vertices.size();
+        this.pesos = new double[n][n];
+        this.adjacente = new boolean[n][n];
+
+        for (int i = 0; i < n; i++) {
+            String id = vertices.get(i);
+            if (id == null || indices.containsKey(id)) {
+                throw new IllegalArgumentException("Vertices devem ser nao nulos e unicos: " + id);
+            }
+            indices.put(id, i);
+            Arrays.fill(pesos[i], SEM_CONEXAO);
+            pesos[i][i] = 0.0;
+        }
+    }
+
+    public void definirAresta(String origem, String destino, double peso) {
+        Integer i = indices.get(origem);
+        Integer j = indices.get(destino);
+        if (i == null || j == null) {
+            throw new IllegalArgumentException("Vertice inexistente na matriz: " + origem + " -> " + destino);
+        }
+        adjacente[i][j] = true;
+        pesos[i][j] = peso;
+        if (!direcionado) {
+            adjacente[j][i] = true;
+            pesos[j][i] = peso;
+        }
+    }
+
+    public void removerAresta(String origem, String destino) {
+        Integer i = indices.get(origem);
+        Integer j = indices.get(destino);
+        if (i == null || j == null) return;
+        adjacente[i][j] = false;
+        pesos[i][j] = (i.equals(j)) ? 0.0 : SEM_CONEXAO;
+        if (!direcionado) {
+            adjacente[j][i] = false;
+            pesos[j][i] = (i.equals(j)) ? 0.0 : SEM_CONEXAO;
+        }
+    }
+
+    /** Consulta de adjacencia em O(1). */
+    public boolean existeAresta(String origem, String destino) {
+        Integer i = indices.get(origem);
+        Integer j = indices.get(destino);
+        if (i == null || j == null) return false;
+        return adjacente[i][j];
+    }
+
+    /** Retorna o peso da aresta em O(1), ou SEM_CONEXAO (+Infinito) se nao existir. */
+    public double obterPeso(String origem, String destino) {
+        Integer i = indices.get(origem);
+        Integer j = indices.get(destino);
+        if (i == null || j == null) return SEM_CONEXAO;
+        return pesos[i][j];
+    }
+
+    public List<String> obterVizinhos(String origem) {
+        Integer i = indices.get(origem);
+        if (i == null) return List.of();
+        List<String> vizinhos = new ArrayList<>();
+        for (int j = 0; j < vertices.size(); j++) {
+            if (adjacente[i][j]) {
+                vizinhos.add(vertices.get(j));
+            }
+        }
+        return Collections.unmodifiableList(vizinhos);
+    }
+
+    public int ordem() {
+        return vertices.size();
+    }
+
+    public boolean isDirecionado() {
+        return direcionado;
+    }
+
+    public List<String> getVertices() {
+        return vertices;
+    }
+
+    public int totalArestas() {
+        int cont = 0;
+        int n = vertices.size();
+        for (int i = 0; i < n; i++) {
+            for (int j = 0; j < n; j++) {
+                if (adjacente[i][j]) cont++;
+            }
+        }
+        return direcionado ? cont : cont / 2;
+    }
+
+    public double densidade() {
+        int n = vertices.size();
+        if (n <= 1) return 0.0;
+        int maxArestas = direcionado ? n * (n - 1) : (n * (n - 1)) / 2;
+        return (double) totalArestas() / maxArestas;
+    }
+
+    /** Estimativa em bytes das matrizes primitivas alocadas: O(V^2). */
+    public long memoriaEstimadaBytes() {
+        long n = vertices.size();
+        return (n * n * Double.BYTES) + (n * n);
+    }
+
+    public String formatarTabela() {
+        int n = vertices.size();
+        if (n == 0) return "(matriz vazia)";
+        StringBuilder sb = new StringBuilder();
+        sb.append(String.format("%-10s", ""));
+        for (String v : vertices) {
+            sb.append(String.format("%-10s", v));
+        }
+        sb.append('\n');
+        for (int i = 0; i < n; i++) {
+            sb.append(String.format("%-10s", vertices.get(i)));
+            for (int j = 0; j < n; j++) {
+                if (i == j) {
+                    sb.append(String.format("%-10s", "0"));
+                } else if (adjacente[i][j]) {
+                    sb.append(String.format("%-10.1f", pesos[i][j]));
+                } else {
+                    sb.append(String.format("%-10s", "INF"));
+                }
+            }
+            sb.append('\n');
+        }
+        return sb.toString();
+    }
+}
+</file>
+
 <file path="src/estruturas/MinHeap.java">
 package estruturas;
 
@@ -704,6 +1165,53 @@ public class AnaliseConectividadeTest {
 }
 </file>
 
+<file path="tests/GrafoDirecionadoTest.java">
+import dominio.Equipamento;
+import dominio.Rede;
+
+import java.util.List;
+import java.util.Set;
+
+public class GrafoDirecionadoTest {
+    public static void main(String[] args) {
+        Rede rede = new Rede("Firewall Direcionado", true);
+        rede.cadastrarEquipamento(new Equipamento("A"));
+        rede.cadastrarEquipamento(new Equipamento("B"));
+        rede.cadastrarEquipamento(new Equipamento("C"));
+
+        rede.adicionarEnlace("A", "B", 1.0, 1000, true);
+        rede.adicionarEnlace("B", "C", 2.0, 1000, true);
+
+        verificar(rede.isDirecionado(), "Rede deve ser direcionada");
+        verificar(rede.buscarEnlace("A", "B") != null, "Enlace A -> B deve existir");
+        verificar(rede.buscarEnlace("B", "A") == null, "Enlace reverso B -> A não deve existir");
+
+        verificar(rede.percorrerEmLargura("A").equals(List.of("A", "B", "C")),
+                "A deve alcançar B e C");
+        verificar(rede.percorrerEmLargura("C").equals(List.of("C")),
+                "C não deve alcançar A nem B");
+
+        rede.definirReferencia("A");
+        verificar(rede.analisarImpacto().equipamentosSemAcesso().isEmpty(),
+                "Todos são alcançáveis a partir de A");
+
+        rede.definirReferencia("C");
+        verificar(Set.copyOf(rede.analisarImpacto().equipamentosSemAcesso()).equals(Set.of("A", "B")),
+                "A partir de C, A e B são inalcançáveis");
+
+        rede.adicionarEnlace("B", "A", 15.0, 100, true);
+        verificar(rede.buscarEnlace("A", "B").latenciaMs() == 1.0, "Latência A -> B preservada");
+        verificar(rede.buscarEnlace("B", "A").latenciaMs() == 15.0, "Latência B -> A independente");
+
+        System.out.println("OK: grafo direcionado, assimetria de enlaces e BFS direcionada");
+    }
+
+    private static void verificar(boolean condicao, String mensagem) {
+        if (!condicao) throw new AssertionError(mensagem);
+    }
+}
+</file>
+
 <file path="tests/ImpactoHistoricoTest.java">
 import dominio.AnaliseImpacto;
 import dominio.Equipamento;
@@ -788,6 +1296,60 @@ public class ImpactoHistoricoTest {
         } finally {
             Files.deleteIfExists(arquivo);
         }
+    }
+
+    private static void verificar(boolean condicao, String mensagem) {
+        if (!condicao) throw new AssertionError(mensagem);
+    }
+}
+</file>
+
+<file path="tests/MatrizAdjacenciaTest.java">
+import dominio.Equipamento;
+import dominio.Rede;
+import dominio.Status;
+import estruturas.MatrizAdjacencia;
+
+import java.util.List;
+
+public class MatrizAdjacenciaTest {
+    public static void main(String[] args) {
+        Rede rede = new Rede("Nao Direcionada");
+        rede.cadastrarEquipamento(new Equipamento("A"));
+        rede.cadastrarEquipamento(new Equipamento("B"));
+        rede.cadastrarEquipamento(new Equipamento("C"));
+        rede.adicionarEnlace("A", "B", 2.5, 1000, true);
+        rede.adicionarEnlace("B", "C", 4.0, 100, false);
+
+        MatrizAdjacencia matOperacional = rede.gerarMatrizAdjacencia(true);
+        verificar(matOperacional.ordem() == 3, "Matriz deve ter 3 vertices");
+        verificar(matOperacional.existeAresta("A", "B"), "Aresta A-B deve existir");
+        verificar(matOperacional.existeAresta("B", "A"), "Matriz nao direcionada deve ser simetrica");
+        verificar(matOperacional.obterPeso("A", "B") == 2.5, "Peso deve ser a latencia 2.5");
+        verificar(!matOperacional.existeAresta("B", "C"), "Enlace inativo nao entra no modo operacional");
+        verificar(matOperacional.obterPeso("B", "C") == MatrizAdjacencia.SEM_CONEXAO,
+                "Sem conexao deve retornar +Infinito");
+
+        MatrizAdjacencia matCompleta = rede.gerarMatrizAdjacencia(false);
+        verificar(matCompleta.existeAresta("B", "C"), "Modo completo inclui enlaces inativos");
+
+        rede.definirStatusEquipamento("B", Status.OFFLINE);
+        MatrizAdjacencia matPosFalha = rede.gerarMatrizAdjacencia(true);
+        verificar(!matPosFalha.existeAresta("A", "B"), "Enlace ligado a no offline nao opera");
+
+        Rede dir = new Rede("Direcionada", true);
+        dir.cadastrarEquipamento(new Equipamento("X"));
+        dir.cadastrarEquipamento(new Equipamento("Y"));
+        dir.adicionarEnlace("X", "Y", 1.5, 1000, true);
+
+        MatrizAdjacencia matDir = dir.gerarMatrizAdjacencia(true);
+        verificar(matDir.existeAresta("X", "Y"), "X -> Y deve existir");
+        verificar(!matDir.existeAresta("Y", "X"), "Y -> X nao deve existir em matriz direcionada");
+        verificar(matDir.obterVizinhos("X").equals(List.of("Y")), "Vizinhos de X deve ser Y");
+        verificar(matDir.obterVizinhos("Y").isEmpty(), "Y nao possui vizinhos de saida");
+        verificar(!dir.compararRepresentacoes().isBlank(), "Comparativo deve ser gerado");
+
+        System.out.println("OK: matriz de adjacencia, simetria, assimetria e comparativo");
     }
 
     private static void verificar(boolean condicao, String mensagem) {
@@ -959,386 +1521,6 @@ data/historico.txt
 # Arquivos temporarios do sistema operacional
 .DS_Store
 Thumbs.db
-</file>
-
-<file path="src/dominio/Rede.java">
-package dominio;
-
-import estruturas.MinHeap;
-import estruturas.TabelaHash;
-import dominio.Enlace;
-
-import java.util.ArrayList;
-import java.util.ArrayDeque;
-import java.util.Collections;
-import java.util.HashSet;
-import java.util.IdentityHashMap;
-import java.util.List;
-import java.util.NoSuchElementException;
-import java.util.Set;
-import java.util.TreeSet;
-import java.nio.file.Path;
-
-public class Rede {
-    private final String nome;
-    private final TabelaHash<String, Equipamento> equipamentos;
-    private final MinHeap<Equipamento> filaPrioridade;
-    private final Set<Equipamento> naFila;
-    private final Set<Equipamento> invalidos;
-
-    // Estrutura de grafo para a topologia
-    private final List<Enlace> enlaces;
-    private final TabelaHash<String, List<Enlace>> adjacencias;
-    private final HistoricoRede historico;
-    private String referenciaId;
-
-    public Rede(String nome) {
-        this(nome, null);
-    }
-
-    public Rede(String nome, Path arquivoHistorico) {
-        this.nome = nome;
-        this.equipamentos = new TabelaHash<>();
-        this.filaPrioridade = new MinHeap<>();
-        this.naFila = Collections.newSetFromMap(new IdentityHashMap<>());
-        this.invalidos = Collections.newSetFromMap(new IdentityHashMap<>());
-        this.enlaces = new ArrayList<>();
-        this.adjacencias = new TabelaHash<>();
-        this.historico = new HistoricoRede(arquivoHistorico);
-    }
-
-    public String getNome() {
-        return nome;
-    }
-
-    public void cadastrarEquipamento(Equipamento equipamento) {
-        if (equipamento == null || equipamento.getId() == null) {
-            throw new IllegalArgumentException("Equipamento e seu id nao podem ser nulos.");
-        }
-
-        Equipamento anterior = equipamentos.get(equipamento.getId());
-        AnaliseImpacto antes = anterior == null && referenciaId != null ? analisarImpacto() : null;
-        equipamentos.put(equipamento.getId(), equipamento);
-
-        if (!adjacencias.containsKey(equipamento.getId())) {
-            adjacencias.put(equipamento.getId(), new ArrayList<>());
-        }
-
-        if (anterior != null && anterior != equipamento && naFila.contains(anterior)) {
-            invalidos.add(anterior);
-        }
-
-        if (!naFila.contains(equipamento)) {
-            filaPrioridade.offer(equipamento);
-            naFila.add(equipamento);
-        } else {
-            invalidos.remove(equipamento);
-        }
-        if (antes != null) {
-            registrarMudanca("Equipamento " + equipamento.getId() + " cadastrado", antes);
-        }
-    }
-
-    /**
-     * Conecta dois equipamentos ja cadastrados na topologia da rede.
-     */
-    public void adicionarEnlace(String origemId, String destinoId,
-                                double latenciaMs, double larguraBandaMbps, boolean ativo) {
-        if (!equipamentos.containsKey(origemId) || !equipamentos.containsKey(destinoId)) {
-            throw new IllegalArgumentException("Origem e destino devem estar cadastrados na rede.");
-        }
-        if (origemId.equals(destinoId)) {
-            throw new IllegalArgumentException("Nao e permitido enlace de um equipamento para ele mesmo.");
-        }
-
-        Enlace novo = new Enlace(origemId, destinoId, latenciaMs, larguraBandaMbps, ativo);
-        Enlace anterior = buscarEnlace(origemId, destinoId);
-        if (novo.equals(anterior)) return;
-        AnaliseImpacto antes = referenciaId == null ? null : analisarImpacto();
-        substituirEnlace(novo);
-        if (antes != null) {
-            registrarMudanca("Enlace " + origemId + " ↔ " + destinoId
-                    + (anterior == null ? " cadastrado" : " atualizado"), antes);
-        }
-    }
-
-    private void substituirEnlace(Enlace novo) {
-        String origemId = novo.origem();
-        String destinoId = novo.destino();
-        enlaces.removeIf(e -> mesmoPar(e, origemId, destinoId));
-        adjacencias.get(origemId).removeIf(e -> mesmoPar(e, origemId, destinoId));
-        adjacencias.get(destinoId).removeIf(e -> mesmoPar(e, origemId, destinoId));
-
-        enlaces.add(novo);
-        adjacencias.get(origemId).add(novo);
-        adjacencias.get(destinoId).add(novo);
-    }
-
-    private boolean mesmoPar(Enlace e, String a, String b) {
-        return (e.origem().equals(a) && e.destino().equals(b))
-                || (e.origem().equals(b) && e.destino().equals(a));
-    }
-
-    public List<Enlace> listarEnlaces() {
-        return Collections.unmodifiableList(enlaces);
-    }
-
-    public List<Enlace> obterEnlacesDoEquipamento(String id) {
-        List<Enlace> lista = adjacencias.get(id);
-        return lista == null ? List.of() : Collections.unmodifiableList(lista);
-    }
-
-    public Enlace buscarEnlace(String origemId, String destinoId) {
-        for (Enlace enlace : enlaces) {
-            if (mesmoPar(enlace, origemId, destinoId)) return enlace;
-        }
-        return null;
-    }
-
-    /** Altera um enlace existente sem mudar sua latencia ou largura de banda. */
-    public boolean definirEstadoEnlace(String origemId, String destinoId, boolean ativo) {
-        Enlace enlace = buscarEnlace(origemId, destinoId);
-        if (enlace == null) return false;
-        if (enlace.ativo() == ativo) return true;
-        AnaliseImpacto antes = analisarImpacto();
-        substituirEnlace(new Enlace(enlace.origem(), enlace.destino(),
-                enlace.latenciaMs(), enlace.larguraBandaMbps(), ativo));
-        registrarMudanca("Enlace " + enlace.origem() + " ↔ " + enlace.destino()
-                + (ativo ? " restaurado" : " interrompido"), antes);
-        return true;
-    }
-
-    /** Atualiza o estado de um equipamento ja cadastrado. */
-    public boolean definirStatusEquipamento(String id, Status status) {
-        if (status == null) throw new IllegalArgumentException("Status nao pode ser nulo.");
-        Equipamento equipamento = buscarEquipamento(id);
-        if (equipamento == null) return false;
-        Status anterior = equipamento.getStatus();
-        if (anterior == status) return true;
-        AnaliseImpacto antes = analisarImpacto();
-        equipamento.setStatus(status);
-        String descricao = status == Status.OFFLINE ? "Nó " + id + " desativado"
-                : anterior == Status.OFFLINE ? "Nó " + id + " reativado"
-                : "Status do nó " + id + " alterado para " + status;
-        registrarMudanca(descricao, antes);
-        return true;
-    }
-
-    /** Define de qual equipamento o acesso sera avaliado. */
-    public void definirReferencia(String id) {
-        if (buscarEquipamento(id) == null) {
-            throw new IllegalArgumentException("Equipamento de referência inexistente: " + id);
-        }
-        referenciaId = id;
-    }
-
-    public String obterReferencia() {
-        return referenciaId;
-    }
-
-    /** Lista equipamentos e setores sem caminho até a referência atual. */
-    public AnaliseImpacto analisarImpacto() {
-        if (referenciaId == null) {
-            return new AnaliseImpacto(null, false, List.of(), List.of());
-        }
-        Set<String> acessiveis = new HashSet<>(percorrerEmLargura(referenciaId));
-        List<String> semAcesso = new ArrayList<>();
-        for (Equipamento equipamento : listarEquipamentos()) {
-            if (!acessiveis.contains(equipamento.getId())) {
-                semAcesso.add(equipamento.getId());
-            }
-        }
-        Collections.sort(semAcesso);
-        return new AnaliseImpacto(referenciaId, equipamentoDisponivel(referenciaId),
-                semAcesso, setoresDos(semAcesso));
-    }
-
-    public List<String> listarHistorico() {
-        return historico.listar();
-    }
-
-    private void registrarMudanca(String descricao, AnaliseImpacto antes) {
-        AnaliseImpacto depois = analisarImpacto();
-        Set<String> afetadosAntes = new HashSet<>(antes.equipamentosSemAcesso());
-        Set<String> afetadosDepois = new HashSet<>(depois.equipamentosSemAcesso());
-        List<String> novosAfetados = depois.equipamentosSemAcesso().stream()
-                .filter(id -> !afetadosAntes.contains(id)).toList();
-        List<String> recuperados = antes.equipamentosSemAcesso().stream()
-                .filter(id -> buscarEquipamento(id) != null && !afetadosDepois.contains(id)).toList();
-        String contexto = referenciaId == null ? "" : " (referência: " + referenciaId + ")";
-        historico.registrar(descricao + contexto, novosAfetados,
-                setoresDos(novosAfetados), recuperados);
-    }
-
-    private List<String> setoresDos(List<String> ids) {
-        Set<String> setores = new TreeSet<>();
-        for (String id : ids) {
-            Equipamento equipamento = buscarEquipamento(id);
-            if (equipamento != null && equipamento.getSetor() != null
-                    && !equipamento.getSetor().isBlank()) {
-                setores.add(equipamento.getSetor());
-            }
-        }
-        return new ArrayList<>(setores);
-    }
-
-    /** Um enlace so funciona quando ele e seus dois extremos estao ativos. */
-    public boolean enlaceOperacional(Enlace enlace) {
-        return enlace != null && enlace.ativo()
-                && equipamentoDisponivel(enlace.origem())
-                && equipamentoDisponivel(enlace.destino());
-    }
-
-    /** Percorre por BFS somente equipamentos online/degradados e enlaces ativos. */
-    public List<String> percorrerEmLargura(String origemId) {
-        return percorrerEmLargura(origemId, null);
-    }
-
-    private List<String> percorrerEmLargura(String origemId, String idExcluido) {
-        if (!equipamentoDisponivel(origemId) || origemId.equals(idExcluido)) {
-            return List.of();
-        }
-        Set<String> visitados = new HashSet<>();
-        List<String> ordem = new ArrayList<>();
-        ArrayDeque<String> fila = new ArrayDeque<>();
-        visitados.add(origemId);
-        fila.add(origemId);
-
-        while (!fila.isEmpty()) {
-            String atual = fila.remove();
-            ordem.add(atual);
-            for (Enlace enlace : obterEnlacesDoEquipamento(atual)) {
-                if (!enlaceOperacional(enlace)) continue;
-                String vizinho = enlace.origem().equals(atual)
-                        ? enlace.destino() : enlace.origem();
-                if (!vizinho.equals(idExcluido)
-                        && equipamentoDisponivel(vizinho) && visitados.add(vizinho)) {
-                    fila.add(vizinho);
-                }
-            }
-        }
-        return ordem;
-    }
-
-    /** Grupos de equipamentos disponiveis que conseguem se comunicar. */
-    public List<List<String>> componentesConexos() {
-        return componentesConexosExcluindo(null);
-    }
-
-    private List<List<String>> componentesConexosExcluindo(String idExcluido) {
-        List<String> ids = new ArrayList<>();
-        for (Equipamento equipamento : listarEquipamentos()) {
-            if (!equipamento.getId().equals(idExcluido)
-                    && equipamentoDisponivel(equipamento.getId())) {
-                ids.add(equipamento.getId());
-            }
-        }
-        Collections.sort(ids);
-
-        List<List<String>> componentes = new ArrayList<>();
-        Set<String> visitados = new HashSet<>();
-        for (String id : ids) {
-            if (visitados.contains(id)) continue;
-            List<String> componente = new ArrayList<>(percorrerEmLargura(id, idExcluido));
-            Collections.sort(componente);
-            visitados.addAll(componente);
-            componentes.add(componente);
-        }
-        return componentes;
-    }
-
-    /**
-     * Um equipamento e ponto unico de falha quando sua remocao hipotetica
-     * aumenta o numero de componentes conexos. A rede real nao e alterada.
-     * Usa BFS para cada candidato; custa O(V * (V log V + E))
-     * incluindo a ordenacao dos resultados.
-     */
-    public List<String> pontosUnicosDeFalha() {
-        int gruposOriginais = componentesConexos().size();
-        List<String> pontosCriticos = new ArrayList<>();
-        for (Equipamento equipamento : listarEquipamentos()) {
-            String id = equipamento.getId();
-            if (equipamentoDisponivel(id)
-                    && componentesConexosExcluindo(id).size() > gruposOriginais) {
-                pontosCriticos.add(id);
-            }
-        }
-        Collections.sort(pontosCriticos);
-        return pontosCriticos;
-    }
-
-    private boolean equipamentoDisponivel(String id) {
-        Equipamento equipamento = equipamentos.get(id);
-        return equipamento != null && equipamento.getStatus() != Status.OFFLINE;
-    }
-
-    public Equipamento buscarEquipamento(String id) {
-        return equipamentos.get(id);
-    }
-
-    public boolean removerEquipamento(String id) {
-        AnaliseImpacto antes = analisarImpacto();
-        Equipamento e = equipamentos.remove(id);
-        if (e == null) {
-            return false;
-        }
-        if (naFila.contains(e)) {
-            invalidos.add(e);
-        }
-        adjacencias.remove(id);
-        enlaces.removeIf(en -> en.origem().equals(id) || en.destino().equals(id));
-        for (Equipamento eq : equipamentos.values()) {
-            List<Enlace> vizinhos = adjacencias.get(eq.getId());
-            if (vizinhos != null) {
-                vizinhos.removeIf(en -> en.origem().equals(id) || en.destino().equals(id));
-            }
-        }
-        if (referenciaId != null) {
-            registrarMudanca("Equipamento " + id + " removido", antes);
-        }
-        return true;
-    }
-
-    public Equipamento proximoPorPrioridade() {
-        limparTopo();
-        if (filaPrioridade.isEmpty()) {
-            throw new NoSuchElementException("Nao ha equipamentos na fila de prioridade.");
-        }
-        Equipamento proximo = filaPrioridade.poll();
-        naFila.remove(proximo);
-        return proximo;
-    }
-
-    public Equipamento espiarProximoPorPrioridade() {
-        limparTopo();
-        return filaPrioridade.isEmpty() ? null : filaPrioridade.peek();
-    }
-
-    private void limparTopo() {
-        while (!filaPrioridade.isEmpty()) {
-            Equipamento topo = filaPrioridade.peek();
-            if (topo != null && invalidos.contains(topo)) {
-                filaPrioridade.poll();
-                naFila.remove(topo);
-                invalidos.remove(topo);
-            } else {
-                break;
-            }
-        }
-    }
-
-    public int totalEquipamentos() {
-        return equipamentos.size();
-    }
-
-    public int tamanhoFilaPrioridade() {
-        return filaPrioridade.size() - invalidos.size();
-    }
-
-    public List<Equipamento> listarEquipamentos() {
-        return equipamentos.values();
-    }
-}
 </file>
 
 <file path="src/ui/VisualizadorTopologia.java">
@@ -1620,6 +1802,9 @@ public class VisualizadorTopologia extends JPanel {
         }
 
         g2.drawLine(p1.x, p1.y, p2.x, p2.y);
+        if (rede.isDirecionado()) {
+            desenharSeta(g2, p1, p2);
+        }
         g2.setStroke(new BasicStroke(1.0f));
 
         // Etiqueta no meio da linha com latencia e banda
@@ -1639,6 +1824,27 @@ public class VisualizadorTopologia extends JPanel {
         g2.setColor(operacional ? new Color(51, 65, 85)
                 : noOffline ? new Color(71, 85, 105) : new Color(185, 28, 28));
         g2.drawString(rotulo, midX - w / 2 + 4, midY + fm.getAscent() / 2 - 2);
+    }
+
+    private void desenharSeta(Graphics2D g2, Point p1, Point p2) {
+        double dx = p2.x - p1.x;
+        double dy = p2.y - p1.y;
+        double distancia = Math.hypot(dx, dy);
+        if (distancia <= RAIO_NO * 2) return;
+
+        double angulo = Math.atan2(dy, dx);
+        int pontaX = (int) (p2.x - RAIO_NO * Math.cos(angulo));
+        int pontaY = (int) (p2.y - RAIO_NO * Math.sin(angulo));
+
+        int tamanhoSeta = 11;
+        double abertura = Math.toRadians(25);
+
+        int x1 = (int) (pontaX - tamanhoSeta * Math.cos(angulo - abertura));
+        int y1 = (int) (pontaY - tamanhoSeta * Math.sin(angulo - abertura));
+        int x2 = (int) (pontaX - tamanhoSeta * Math.cos(angulo + abertura));
+        int y2 = (int) (pontaY - tamanhoSeta * Math.sin(angulo + abertura));
+
+        g2.fillPolygon(new int[]{pontaX, x1, x2}, new int[]{pontaY, y1, y2}, 3);
     }
 
     private void desenharEquipamento(Graphics2D g2, Equipamento eq, Point p, boolean selecionado) {
@@ -1736,9 +1942,10 @@ public class VisualizadorTopologia extends JPanel {
             if (referenciaInicial != null) rede.definirReferencia(referenciaInicial);
             VisualizadorTopologia painel = new VisualizadorTopologia(rede, status);
             List<Enlace> opcoesEnlaces = List.copyOf(rede.listarEnlaces());
+            String seta = rede.isDirecionado() ? " → " : " ↔ ";
             JComboBox<String> seletor = new JComboBox<>();
             for (Enlace enlace : opcoesEnlaces) {
-                seletor.addItem(enlace.origem() + " ↔ " + enlace.destino());
+                seletor.addItem(enlace.origem() + seta + enlace.destino());
             }
             JButton alternar = new JButton("Interromper / restaurar enlace");
             alternar.setEnabled(!opcoesEnlaces.isEmpty());
@@ -1750,7 +1957,7 @@ public class VisualizadorTopologia extends JPanel {
                 if (atual == null) return;
                 try {
                     rede.definirEstadoEnlace(atual.origem(), atual.destino(), !atual.ativo());
-                    status.setText(" Enlace " + atual.origem() + " ↔ " + atual.destino()
+                    status.setText(" Enlace " + atual.origem() + seta + atual.destino()
                             + (atual.ativo() ? " interrompido." : " restaurado."));
                 } catch (UncheckedIOException erro) {
                     status.setText(" Falha ao salvar histórico: " + erro.getMessage());
@@ -2194,6 +2401,794 @@ Projeto desenvolvido por:
   <br/>
   Desenvolvido com ☕ e Java.
 </p>
+</file>
+
+<file path="src/dominio/Rede.java">
+package dominio;
+
+import estruturas.MatrizAdjacencia;
+import estruturas.MinHeap;
+import estruturas.TabelaHash;
+import dominio.Enlace;
+
+import java.util.ArrayList;
+import java.util.ArrayDeque;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.NoSuchElementException;
+import java.util.Set;
+import java.util.TreeSet;
+import java.nio.file.Path;
+
+public class Rede {
+    private final String nome;
+    private final boolean direcionado;
+    private final TabelaHash<String, Equipamento> equipamentos;
+    private final MinHeap<Equipamento> filaPrioridade;
+    private final Set<Equipamento> naFila;
+    private final Set<Equipamento> invalidos;
+
+    // Estrutura de grafo para a topologia
+    private final List<Enlace> enlaces;
+    private final TabelaHash<String, List<Enlace>> adjacencias;
+    private final HistoricoRede historico;
+    private String referenciaId;
+
+    public Rede(String nome) {
+        this(nome, false, null);
+    }
+
+    public Rede(String nome, boolean direcionado) {
+        this(nome, direcionado, null);
+    }
+
+    public Rede(String nome, Path arquivoHistorico) {
+        this(nome, false, arquivoHistorico);
+    }
+
+    public Rede(String nome, boolean direcionado, Path arquivoHistorico) {
+        this.nome = nome;
+        this.direcionado = direcionado;
+        this.equipamentos = new TabelaHash<>();
+        this.filaPrioridade = new MinHeap<>();
+        this.naFila = Collections.newSetFromMap(new IdentityHashMap<>());
+        this.invalidos = Collections.newSetFromMap(new IdentityHashMap<>());
+        this.enlaces = new ArrayList<>();
+        this.adjacencias = new TabelaHash<>();
+        this.historico = new HistoricoRede(arquivoHistorico);
+    }
+
+    public String getNome() {
+        return nome;
+    }
+
+    public boolean isDirecionado() {
+        return direcionado;
+    }
+
+    public void cadastrarEquipamento(Equipamento equipamento) {
+        if (equipamento == null || equipamento.getId() == null) {
+            throw new IllegalArgumentException("Equipamento e seu id nao podem ser nulos.");
+        }
+
+        Equipamento anterior = equipamentos.get(equipamento.getId());
+        AnaliseImpacto antes = anterior == null && referenciaId != null ? analisarImpacto() : null;
+        equipamentos.put(equipamento.getId(), equipamento);
+
+        if (!adjacencias.containsKey(equipamento.getId())) {
+            adjacencias.put(equipamento.getId(), new ArrayList<>());
+        }
+
+        if (anterior != null && anterior != equipamento && naFila.contains(anterior)) {
+            invalidos.add(anterior);
+        }
+
+        if (!naFila.contains(equipamento)) {
+            filaPrioridade.offer(equipamento);
+            naFila.add(equipamento);
+        } else {
+            invalidos.remove(equipamento);
+        }
+        if (antes != null) {
+            registrarMudanca("Equipamento " + equipamento.getId() + " cadastrado", antes);
+        }
+    }
+
+    /**
+     * Conecta dois equipamentos ja cadastrados na topologia da rede.
+     */
+    public void adicionarEnlace(String origemId, String destinoId,
+                                double latenciaMs, double larguraBandaMbps, boolean ativo) {
+        if (!equipamentos.containsKey(origemId) || !equipamentos.containsKey(destinoId)) {
+            throw new IllegalArgumentException("Origem e destino devem estar cadastrados na rede.");
+        }
+        if (origemId.equals(destinoId)) {
+            throw new IllegalArgumentException("Nao e permitido enlace de um equipamento para ele mesmo.");
+        }
+
+        Enlace novo = new Enlace(origemId, destinoId, latenciaMs, larguraBandaMbps, ativo);
+        Enlace anterior = buscarEnlace(origemId, destinoId);
+        if (novo.equals(anterior)) return;
+        AnaliseImpacto antes = referenciaId == null ? null : analisarImpacto();
+        substituirEnlace(novo);
+        if (antes != null) {
+            String seta = direcionado ? " → " : " ↔ ";
+            registrarMudanca("Enlace " + origemId + seta + destinoId
+                    + (anterior == null ? " cadastrado" : " atualizado"), antes);
+        }
+    }
+
+    private void substituirEnlace(Enlace novo) {
+        String origemId = novo.origem();
+        String destinoId = novo.destino();
+        enlaces.removeIf(e -> mesmoPar(e, origemId, destinoId));
+        adjacencias.get(origemId).removeIf(e -> mesmoPar(e, origemId, destinoId));
+        if (!direcionado) {
+            adjacencias.get(destinoId).removeIf(e -> mesmoPar(e, origemId, destinoId));
+        }
+
+        enlaces.add(novo);
+        adjacencias.get(origemId).add(novo);
+        if (!direcionado) {
+            adjacencias.get(destinoId).add(novo);
+        }
+    }
+
+    private boolean mesmoPar(Enlace e, String a, String b) {
+        if (direcionado) {
+            return e.origem().equals(a) && e.destino().equals(b);
+        }
+        return (e.origem().equals(a) && e.destino().equals(b))
+                || (e.origem().equals(b) && e.destino().equals(a));
+    }
+
+    public List<Enlace> listarEnlaces() {
+        return Collections.unmodifiableList(enlaces);
+    }
+
+    public List<Enlace> obterEnlacesDoEquipamento(String id) {
+        List<Enlace> lista = adjacencias.get(id);
+        return lista == null ? List.of() : Collections.unmodifiableList(lista);
+    }
+
+    public Enlace buscarEnlace(String origemId, String destinoId) {
+        for (Enlace enlace : enlaces) {
+            if (mesmoPar(enlace, origemId, destinoId)) return enlace;
+        }
+        return null;
+    }
+
+    /** Altera um enlace existente sem mudar sua latencia ou largura de banda. */
+    public boolean definirEstadoEnlace(String origemId, String destinoId, boolean ativo) {
+        Enlace enlace = buscarEnlace(origemId, destinoId);
+        if (enlace == null) return false;
+        if (enlace.ativo() == ativo) return true;
+        AnaliseImpacto antes = analisarImpacto();
+        substituirEnlace(new Enlace(enlace.origem(), enlace.destino(),
+                enlace.latenciaMs(), enlace.larguraBandaMbps(), ativo));
+        String seta = direcionado ? " → " : " ↔ ";
+        registrarMudanca("Enlace " + enlace.origem() + seta + enlace.destino()
+                + (ativo ? " restaurado" : " interrompido"), antes);
+        return true;
+    }
+
+    /** Atualiza o estado de um equipamento ja cadastrado. */
+    public boolean definirStatusEquipamento(String id, Status status) {
+        if (status == null) throw new IllegalArgumentException("Status nao pode ser nulo.");
+        Equipamento equipamento = buscarEquipamento(id);
+        if (equipamento == null) return false;
+        Status anterior = equipamento.getStatus();
+        if (anterior == status) return true;
+        AnaliseImpacto antes = analisarImpacto();
+        equipamento.setStatus(status);
+        String descricao = status == Status.OFFLINE ? "Nó " + id + " desativado"
+                : anterior == Status.OFFLINE ? "Nó " + id + " reativado"
+                : "Status do nó " + id + " alterado para " + status;
+        registrarMudanca(descricao, antes);
+        return true;
+    }
+
+    /** Define de qual equipamento o acesso sera avaliado. */
+    public void definirReferencia(String id) {
+        if (buscarEquipamento(id) == null) {
+            throw new IllegalArgumentException("Equipamento de referência inexistente: " + id);
+        }
+        referenciaId = id;
+    }
+
+    public String obterReferencia() {
+        return referenciaId;
+    }
+
+    /** Lista equipamentos e setores sem caminho até a referência atual. */
+    public AnaliseImpacto analisarImpacto() {
+        if (referenciaId == null) {
+            return new AnaliseImpacto(null, false, List.of(), List.of());
+        }
+        Set<String> acessiveis = new HashSet<>(percorrerEmLargura(referenciaId));
+        List<String> semAcesso = new ArrayList<>();
+        for (Equipamento equipamento : listarEquipamentos()) {
+            if (!acessiveis.contains(equipamento.getId())) {
+                semAcesso.add(equipamento.getId());
+            }
+        }
+        Collections.sort(semAcesso);
+        return new AnaliseImpacto(referenciaId, equipamentoDisponivel(referenciaId),
+                semAcesso, setoresDos(semAcesso));
+    }
+
+    public List<String> listarHistorico() {
+        return historico.listar();
+    }
+
+    private void registrarMudanca(String descricao, AnaliseImpacto antes) {
+        AnaliseImpacto depois = analisarImpacto();
+        Set<String> afetadosAntes = new HashSet<>(antes.equipamentosSemAcesso());
+        Set<String> afetadosDepois = new HashSet<>(depois.equipamentosSemAcesso());
+        List<String> novosAfetados = depois.equipamentosSemAcesso().stream()
+                .filter(id -> !afetadosAntes.contains(id)).toList();
+        List<String> recuperados = antes.equipamentosSemAcesso().stream()
+                .filter(id -> buscarEquipamento(id) != null && !afetadosDepois.contains(id)).toList();
+        String contexto = referenciaId == null ? "" : " (referência: " + referenciaId + ")";
+        historico.registrar(descricao + contexto, novosAfetados,
+                setoresDos(novosAfetados), recuperados);
+    }
+
+    private List<String> setoresDos(List<String> ids) {
+        Set<String> setores = new TreeSet<>();
+        for (String id : ids) {
+            Equipamento equipamento = buscarEquipamento(id);
+            if (equipamento != null && equipamento.getSetor() != null
+                    && !equipamento.getSetor().isBlank()) {
+                setores.add(equipamento.getSetor());
+            }
+        }
+        return new ArrayList<>(setores);
+    }
+
+    /** Um enlace so funciona quando ele e seus dois extremos estao ativos. */
+    public boolean enlaceOperacional(Enlace enlace) {
+        return enlace != null && enlace.ativo()
+                && equipamentoDisponivel(enlace.origem())
+                && equipamentoDisponivel(enlace.destino());
+    }
+
+    /** Percorre por BFS somente equipamentos online/degradados e enlaces ativos. */
+    public List<String> percorrerEmLargura(String origemId) {
+        return percorrerEmLargura(origemId, null);
+    }
+
+    /** Percorre por DFS somente equipamentos online/degradados e enlaces ativos. */
+    public List<String> percorrerEmProfundidade(String origemId) {
+        if (!equipamentoDisponivel(origemId)) {
+            return List.of();
+        }
+        Set<String> visitados = new HashSet<>();
+        List<String> ordem = new ArrayList<>();
+        dfs(origemId, visitados, ordem);
+        return ordem;
+    }
+
+    private void dfs(String atual, Set<String> visitados, List<String> ordem) {
+        visitados.add(atual);
+        ordem.add(atual);
+
+        List<String> vizinhos = new ArrayList<>();
+        for (Enlace enlace : obterEnlacesDoEquipamento(atual)) {
+            if (!enlaceOperacional(enlace)) continue;
+            String vizinho = enlace.origem().equals(atual)
+                    ? enlace.destino() : enlace.origem();
+            if (equipamentoDisponivel(vizinho)) {
+                vizinhos.add(vizinho);
+            }
+        }
+        Collections.sort(vizinhos);
+
+        for (String vizinho : vizinhos) {
+            if (!visitados.contains(vizinho)) {
+                dfs(vizinho, visitados, ordem);
+            }
+        }
+    }
+
+    /**
+     * Calcula o caminho de menor latencia (ms) entre origemId e destinoId
+     * utilizando o algoritmo de Dijkstra apoiado na MinHeap e TabelaHash proprias.
+     */
+    public CaminhoMinimo menorCaminho(String origemId, String destinoId) {
+        if (!equipamentoDisponivel(origemId) || !equipamentoDisponivel(destinoId)) {
+            return new CaminhoMinimo(origemId, destinoId, false, List.of(),
+                    Double.POSITIVE_INFINITY, 0);
+        }
+        if (origemId.equals(destinoId)) {
+            return new CaminhoMinimo(origemId, destinoId, true, List.of(origemId), 0.0, 0);
+        }
+
+        TabelaHash<String, Double> distancias = new TabelaHash<>();
+        TabelaHash<String, String> anteriores = new TabelaHash<>();
+        Set<String> finalizados = new HashSet<>();
+        MinHeap<EstadoRota> fila = new MinHeap<>();
+
+        for (Equipamento eq : listarEquipamentos()) {
+            distancias.put(eq.getId(), Double.POSITIVE_INFINITY);
+        }
+        distancias.put(origemId, 0.0);
+        fila.offer(new EstadoRota(origemId, 0.0));
+
+        while (!fila.isEmpty()) {
+            EstadoRota atual = fila.poll();
+            if (!finalizados.add(atual.id)) continue;
+            if (atual.id.equals(destinoId)) break;
+
+            for (Enlace enlace : obterEnlacesDoEquipamento(atual.id)) {
+                if (!enlaceOperacional(enlace)) continue;
+                if (enlace.latenciaMs() < 0) {
+                    throw new IllegalArgumentException("Dijkstra nao suporta latencia negativa.");
+                }
+                String vizinho = enlace.origem().equals(atual.id)
+                        ? enlace.destino() : enlace.origem();
+                if (!equipamentoDisponivel(vizinho) || finalizados.contains(vizinho)) continue;
+
+                double novaDist = atual.custo + enlace.latenciaMs();
+                Double distAtual = distancias.get(vizinho);
+                if (distAtual != null && novaDist < distAtual) {
+                    distancias.put(vizinho, novaDist);
+                    anteriores.put(vizinho, atual.id);
+                    fila.offer(new EstadoRota(vizinho, novaDist));
+                }
+            }
+        }
+
+        Double custoFinal = distancias.get(destinoId);
+        if (custoFinal == null || Double.isInfinite(custoFinal)) {
+            return new CaminhoMinimo(origemId, destinoId, false, List.of(),
+                    Double.POSITIVE_INFINITY, 0);
+        }
+
+        List<String> caminho = new ArrayList<>();
+        String passo = destinoId;
+        while (passo != null) {
+            caminho.add(passo);
+            passo = anteriores.get(passo);
+        }
+        Collections.reverse(caminho);
+        return new CaminhoMinimo(origemId, destinoId, true, caminho,
+                custoFinal, caminho.size() - 1);
+    }
+
+    private record EstadoRota(String id, double custo) implements Comparable<EstadoRota> {
+        @Override
+        public int compareTo(EstadoRota outro) {
+            return Double.compare(this.custo, outro.custo);
+        }
+    }
+
+    /**
+     * Calcula a centralidade de intermediacao (Betweenness Centrality)
+     * ponderada pela latencia (ms) usando o algoritmo de Brandes.
+     * Retorna um mapa ordenado decrescentemente pela centralidade de cada equipamento ativo.
+     */
+    public Map<String, Double> centralidadeIntermediacao() {
+        List<String> ativos = new ArrayList<>();
+        for (Equipamento eq : listarEquipamentos()) {
+            if (equipamentoDisponivel(eq.getId())) {
+                ativos.add(eq.getId());
+            }
+        }
+        Collections.sort(ativos);
+
+        Map<String, Double> centralidade = new HashMap<>();
+        for (String v : ativos) {
+            centralidade.put(v, 0.0);
+        }
+
+        for (String origem : ativos) {
+            ArrayDeque<String> pilha = new ArrayDeque<>();
+            Map<String, List<String>> predecessores = new HashMap<>();
+            Map<String, Double> sigma = new HashMap<>();
+            Map<String, Double> dist = new HashMap<>();
+            MinHeap<EstadoRota> fila = new MinHeap<>();
+
+            for (String v : ativos) {
+                predecessores.put(v, new ArrayList<>());
+                sigma.put(v, 0.0);
+                dist.put(v, Double.POSITIVE_INFINITY);
+            }
+            sigma.put(origem, 1.0);
+            dist.put(origem, 0.0);
+            fila.offer(new EstadoRota(origem, 0.0));
+
+            while (!fila.isEmpty()) {
+                EstadoRota atual = fila.poll();
+                if (atual.custo > dist.get(atual.id) + 1e-9) continue;
+                pilha.push(atual.id);
+
+                for (Enlace enlace : obterEnlacesDoEquipamento(atual.id)) {
+                    if (!enlaceOperacional(enlace)) continue;
+                    String vizinho = enlace.origem().equals(atual.id)
+                            ? enlace.destino() : enlace.origem();
+                    if (!dist.containsKey(vizinho)) continue;
+
+                    double novaDist = atual.custo + enlace.latenciaMs();
+                    double distVizinho = dist.get(vizinho);
+
+                    if (novaDist < distVizinho - 1e-9) {
+                        dist.put(vizinho, novaDist);
+                        fila.offer(new EstadoRota(vizinho, novaDist));
+                        sigma.put(vizinho, sigma.get(atual.id));
+                        predecessores.get(vizinho).clear();
+                        predecessores.get(vizinho).add(atual.id);
+                    } else if (Math.abs(novaDist - distVizinho) <= 1e-9) {
+                        sigma.put(vizinho, sigma.get(vizinho) + sigma.get(atual.id));
+                        predecessores.get(vizinho).add(atual.id);
+                    }
+                }
+            }
+
+            Map<String, Double> delta = new HashMap<>();
+            for (String v : ativos) {
+                delta.put(v, 0.0);
+            }
+
+            while (!pilha.isEmpty()) {
+                String w = pilha.pop();
+                double sigmaW = sigma.get(w);
+                if (sigmaW > 0.0) {
+                    for (String v : predecessores.get(w)) {
+                        double contribuicao = (sigma.get(v) / sigmaW) * (1.0 + delta.get(w));
+                        delta.put(v, delta.get(v) + contribuicao);
+                    }
+                }
+                if (!w.equals(origem)) {
+                    centralidade.put(w, centralidade.get(w) + delta.get(w));
+                }
+            }
+        }
+
+        if (!direcionado) {
+            for (String v : ativos) {
+                centralidade.put(v, centralidade.get(v) / 2.0);
+            }
+        }
+
+        ativos.sort((a, b) -> {
+            int cmp = Double.compare(centralidade.get(b), centralidade.get(a));
+            return cmp != 0 ? cmp : a.compareTo(b);
+        });
+
+        Map<String, Double> resultado = new LinkedHashMap<>();
+        for (String id : ativos) {
+            resultado.put(id, centralidade.get(id));
+        }
+        return Collections.unmodifiableMap(resultado);
+    }
+
+    /**
+     * Detecta ciclos operacionais por DFS e identifica enlaces redundantes
+     * (enlaces cuja interrupcao nao aumenta o numero de componentes conexos).
+     */
+    public AnaliseRedundancia detectarCiclosERedundancia() {
+        List<String> ativos = new ArrayList<>();
+        for (Equipamento eq : listarEquipamentos()) {
+            if (equipamentoDisponivel(eq.getId())) {
+                ativos.add(eq.getId());
+            }
+        }
+        Collections.sort(ativos);
+
+        List<List<String>> ciclosEncontrados = new ArrayList<>();
+        Set<String> assinaturasCiclos = new HashSet<>();
+
+        if (direcionado) {
+            Map<String, Integer> estado = new HashMap<>();
+            List<String> pilhaCaminho = new ArrayList<>();
+            for (String id : ativos) {
+                if (estado.getOrDefault(id, 0) == 0) {
+                    dfsCiclosDirecionado(id, estado, pilhaCaminho, ciclosEncontrados, assinaturasCiclos);
+                }
+            }
+        } else {
+            Set<String> visitados = new HashSet<>();
+            List<String> pilhaCaminho = new ArrayList<>();
+            for (String id : ativos) {
+                if (!visitados.contains(id)) {
+                    dfsCiclosNaoDirecionado(id, null, visitados, pilhaCaminho, ciclosEncontrados, assinaturasCiclos);
+                }
+            }
+        }
+
+        List<String> redundantes = new ArrayList<>();
+        String seta = direcionado ? " → " : " ↔ ";
+        for (Enlace enlace : enlaces) {
+            if (!enlaceOperacional(enlace)) continue;
+            if (enlacePossuiRotaAlternativa(enlace)) {
+                redundantes.add(enlace.origem() + seta + enlace.destino());
+            }
+        }
+        Collections.sort(redundantes);
+
+        return new AnaliseRedundancia(!ciclosEncontrados.isEmpty(), ciclosEncontrados, redundantes);
+    }
+
+    private void dfsCiclosDirecionado(String atual, Map<String, Integer> estado,
+                                      List<String> pilhaCaminho, List<List<String>> ciclos,
+                                      Set<String> assinaturas) {
+        estado.put(atual, 1);
+        pilhaCaminho.add(atual);
+
+        for (String vizinho : vizinhosOrdenados(atual)) {
+            int estViz = estado.getOrDefault(vizinho, 0);
+            if (estViz == 0) {
+                dfsCiclosDirecionado(vizinho, estado, pilhaCaminho, ciclos, assinaturas);
+            } else if (estViz == 1) {
+                int idx = pilhaCaminho.indexOf(vizinho);
+                if (idx >= 0) {
+                    registrarCiclo(new ArrayList<>(pilhaCaminho.subList(idx, pilhaCaminho.size())),
+                            ciclos, assinaturas);
+                }
+            }
+        }
+
+        pilhaCaminho.remove(pilhaCaminho.size() - 1);
+        estado.put(atual, 2);
+    }
+
+    private void dfsCiclosNaoDirecionado(String atual, String pai, Set<String> visitados,
+                                         List<String> pilhaCaminho, List<List<String>> ciclos,
+                                         Set<String> assinaturas) {
+        visitados.add(atual);
+        pilhaCaminho.add(atual);
+
+        for (String vizinho : vizinhosOrdenados(atual)) {
+            if (vizinho.equals(pai)) continue;
+            int idx = pilhaCaminho.indexOf(vizinho);
+            if (idx >= 0) {
+                registrarCiclo(new ArrayList<>(pilhaCaminho.subList(idx, pilhaCaminho.size())),
+                        ciclos, assinaturas);
+            } else if (!visitados.contains(vizinho)) {
+                dfsCiclosNaoDirecionado(vizinho, atual, visitados, pilhaCaminho, ciclos, assinaturas);
+            }
+        }
+
+        pilhaCaminho.remove(pilhaCaminho.size() - 1);
+    }
+
+    private List<String> vizinhosOrdenados(String id) {
+        List<String> vizinhos = new ArrayList<>();
+        for (Enlace enlace : obterEnlacesDoEquipamento(id)) {
+            if (!enlaceOperacional(enlace)) continue;
+            String vizinho = enlace.origem().equals(id) ? enlace.destino() : enlace.origem();
+            if (equipamentoDisponivel(vizinho)) {
+                vizinhos.add(vizinho);
+            }
+        }
+        Collections.sort(vizinhos);
+        return vizinhos;
+    }
+
+    private void registrarCiclo(List<String> ciclo, List<List<String>> ciclos, Set<String> assinaturas) {
+        if (ciclo.size() < 2) return;
+        List<String> ordenado = new ArrayList<>(ciclo);
+        Collections.sort(ordenado);
+        String assinatura = String.join("-", ordenado);
+        if (assinaturas.add(assinatura)) {
+            ciclos.add(ciclo);
+        }
+    }
+
+    private boolean enlacePossuiRotaAlternativa(Enlace ignorado) {
+        String origem = ignorado.origem();
+        String destino = ignorado.destino();
+        Set<String> visitados = new HashSet<>();
+        ArrayDeque<String> fila = new ArrayDeque<>();
+        visitados.add(origem);
+        fila.add(origem);
+
+        while (!fila.isEmpty()) {
+            String atual = fila.remove();
+            if (atual.equals(destino)) return true;
+            for (Enlace enlace : obterEnlacesDoEquipamento(atual)) {
+                if (!enlaceOperacional(enlace) || mesmoPar(enlace, ignorado.origem(), ignorado.destino())) {
+                    continue;
+                }
+                String vizinho = enlace.origem().equals(atual) ? enlace.destino() : enlace.origem();
+                if (equipamentoDisponivel(vizinho) && visitados.add(vizinho)) {
+                    fila.add(vizinho);
+                }
+            }
+        }
+        return false;
+    }
+
+    private List<String> percorrerEmLargura(String origemId, String idExcluido) {
+        if (!equipamentoDisponivel(origemId) || origemId.equals(idExcluido)) {
+            return List.of();
+        }
+        Set<String> visitados = new HashSet<>();
+        List<String> ordem = new ArrayList<>();
+        ArrayDeque<String> fila = new ArrayDeque<>();
+        visitados.add(origemId);
+        fila.add(origemId);
+
+        while (!fila.isEmpty()) {
+            String atual = fila.remove();
+            ordem.add(atual);
+            for (Enlace enlace : obterEnlacesDoEquipamento(atual)) {
+                if (!enlaceOperacional(enlace)) continue;
+                String vizinho = enlace.origem().equals(atual)
+                        ? enlace.destino() : enlace.origem();
+                if (!vizinho.equals(idExcluido)
+                        && equipamentoDisponivel(vizinho) && visitados.add(vizinho)) {
+                    fila.add(vizinho);
+                }
+            }
+        }
+        return ordem;
+    }
+
+    /** Grupos de equipamentos disponiveis que conseguem se comunicar. */
+    public List<List<String>> componentesConexos() {
+        return componentesConexosExcluindo(null);
+    }
+
+    private List<List<String>> componentesConexosExcluindo(String idExcluido) {
+        List<String> ids = new ArrayList<>();
+        for (Equipamento equipamento : listarEquipamentos()) {
+            if (!equipamento.getId().equals(idExcluido)
+                    && equipamentoDisponivel(equipamento.getId())) {
+                ids.add(equipamento.getId());
+            }
+        }
+        Collections.sort(ids);
+
+        List<List<String>> componentes = new ArrayList<>();
+        Set<String> visitados = new HashSet<>();
+        for (String id : ids) {
+            if (visitados.contains(id)) continue;
+            List<String> componente = new ArrayList<>(percorrerEmLargura(id, idExcluido));
+            Collections.sort(componente);
+            visitados.addAll(componente);
+            componentes.add(componente);
+        }
+        return componentes;
+    }
+
+    /**
+     * Um equipamento e ponto unico de falha quando sua remocao hipotetica
+     * aumenta o numero de componentes conexos. A rede real nao e alterada.
+     * Usa BFS para cada candidato; custa O(V * (V log V + E))
+     * incluindo a ordenacao dos resultados.
+     */
+    public List<String> pontosUnicosDeFalha() {
+        int gruposOriginais = componentesConexos().size();
+        List<String> pontosCriticos = new ArrayList<>();
+        for (Equipamento equipamento : listarEquipamentos()) {
+            String id = equipamento.getId();
+            if (equipamentoDisponivel(id)
+                    && componentesConexosExcluindo(id).size() > gruposOriginais) {
+                pontosCriticos.add(id);
+            }
+        }
+        Collections.sort(pontosCriticos);
+        return pontosCriticos;
+    }
+
+    /**
+     * Gera uma matriz de adjacencia ponderada pela latencia (ms) a partir
+     * do estado atual da rede (apenas enlaces operacionais ou todos os cadastrados).
+     */
+    public MatrizAdjacencia gerarMatrizAdjacencia(boolean apenasOperacionais) {
+        List<String> ids = new ArrayList<>();
+        for (Equipamento equipamento : listarEquipamentos()) {
+            ids.add(equipamento.getId());
+        }
+        Collections.sort(ids);
+
+        MatrizAdjacencia matriz = new MatrizAdjacencia(ids, direcionado);
+        for (Enlace enlace : enlaces) {
+            if (!apenasOperacionais || enlaceOperacional(enlace)) {
+                matriz.definirAresta(enlace.origem(), enlace.destino(), enlace.latenciaMs());
+            }
+        }
+        return matriz;
+    }
+
+    /**
+     * Compara o uso de memoria e caracteristicas estruturais entre a
+     * Lista de Adjacencias atual e a Matriz de Adjacencia equivalente.
+     */
+    public String compararRepresentacoes() {
+        MatrizAdjacencia matriz = gerarMatrizAdjacencia(true);
+        int v = totalEquipamentos();
+        int e = matriz.totalArestas();
+        int entradasLista = direcionado ? e : e * 2;
+        long bytesMatriz = matriz.memoriaEstimadaBytes();
+        long bytesLista = (v * 32L) + (entradasLista * 40L);
+
+        return String.format(
+                "Comparativo (%d vertices, %d arestas operacionais, densidade %.2f%%):%n"
+                + "  - Lista de Adjacencias: ~%d bytes | Consulta aresta: O(grau) | Espaco: O(V + E)%n"
+                + "  - Matriz de Adjacencia: ~%d bytes | Consulta aresta: O(1)    | Espaco: O(V^2)",
+                v, e, matriz.densidade() * 100.0, bytesLista, bytesMatriz);
+    }
+
+    private boolean equipamentoDisponivel(String id) {
+        Equipamento equipamento = equipamentos.get(id);
+        return equipamento != null && equipamento.getStatus() != Status.OFFLINE;
+    }
+
+    public Equipamento buscarEquipamento(String id) {
+        return equipamentos.get(id);
+    }
+
+    public boolean removerEquipamento(String id) {
+        AnaliseImpacto antes = analisarImpacto();
+        Equipamento e = equipamentos.remove(id);
+        if (e == null) {
+            return false;
+        }
+        if (naFila.contains(e)) {
+            invalidos.add(e);
+        }
+        adjacencias.remove(id);
+        enlaces.removeIf(en -> en.origem().equals(id) || en.destino().equals(id));
+        for (Equipamento eq : equipamentos.values()) {
+            List<Enlace> vizinhos = adjacencias.get(eq.getId());
+            if (vizinhos != null) {
+                vizinhos.removeIf(en -> en.origem().equals(id) || en.destino().equals(id));
+            }
+        }
+        if (referenciaId != null) {
+            registrarMudanca("Equipamento " + id + " removido", antes);
+        }
+        return true;
+    }
+
+    public Equipamento proximoPorPrioridade() {
+        limparTopo();
+        if (filaPrioridade.isEmpty()) {
+            throw new NoSuchElementException("Nao ha equipamentos na fila de prioridade.");
+        }
+        Equipamento proximo = filaPrioridade.poll();
+        naFila.remove(proximo);
+        return proximo;
+    }
+
+    public Equipamento espiarProximoPorPrioridade() {
+        limparTopo();
+        return filaPrioridade.isEmpty() ? null : filaPrioridade.peek();
+    }
+
+    private void limparTopo() {
+        while (!filaPrioridade.isEmpty()) {
+            Equipamento topo = filaPrioridade.peek();
+            if (topo != null && invalidos.contains(topo)) {
+                filaPrioridade.poll();
+                naFila.remove(topo);
+                invalidos.remove(topo);
+            } else {
+                break;
+            }
+        }
+    }
+
+    public int totalEquipamentos() {
+        return equipamentos.size();
+    }
+
+    public int tamanhoFilaPrioridade() {
+        return filaPrioridade.size() - invalidos.size();
+    }
+
+    public List<Equipamento> listarEquipamentos() {
+        return equipamentos.values();
+    }
+}
 </file>
 
 </files>

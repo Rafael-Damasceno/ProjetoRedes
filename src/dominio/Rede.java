@@ -8,9 +8,12 @@ import dominio.Enlace;
 import java.util.ArrayList;
 import java.util.ArrayDeque;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Set;
 import java.util.TreeSet;
@@ -252,6 +255,348 @@ public class Rede {
     /** Percorre por BFS somente equipamentos online/degradados e enlaces ativos. */
     public List<String> percorrerEmLargura(String origemId) {
         return percorrerEmLargura(origemId, null);
+    }
+
+    /** Percorre por DFS somente equipamentos online/degradados e enlaces ativos. */
+    public List<String> percorrerEmProfundidade(String origemId) {
+        if (!equipamentoDisponivel(origemId)) {
+            return List.of();
+        }
+        Set<String> visitados = new HashSet<>();
+        List<String> ordem = new ArrayList<>();
+        dfs(origemId, visitados, ordem);
+        return ordem;
+    }
+
+    private void dfs(String atual, Set<String> visitados, List<String> ordem) {
+        visitados.add(atual);
+        ordem.add(atual);
+
+        List<String> vizinhos = new ArrayList<>();
+        for (Enlace enlace : obterEnlacesDoEquipamento(atual)) {
+            if (!enlaceOperacional(enlace)) continue;
+            String vizinho = enlace.origem().equals(atual)
+                    ? enlace.destino() : enlace.origem();
+            if (equipamentoDisponivel(vizinho)) {
+                vizinhos.add(vizinho);
+            }
+        }
+        Collections.sort(vizinhos);
+
+        for (String vizinho : vizinhos) {
+            if (!visitados.contains(vizinho)) {
+                dfs(vizinho, visitados, ordem);
+            }
+        }
+    }
+
+    /**
+     * Calcula o caminho de menor latencia (ms) entre origemId e destinoId
+     * utilizando o algoritmo de Dijkstra apoiado na MinHeap e TabelaHash proprias.
+     */
+    public CaminhoMinimo menorCaminho(String origemId, String destinoId) {
+        if (!equipamentoDisponivel(origemId) || !equipamentoDisponivel(destinoId)) {
+            return new CaminhoMinimo(origemId, destinoId, false, List.of(),
+                    Double.POSITIVE_INFINITY, 0);
+        }
+        if (origemId.equals(destinoId)) {
+            return new CaminhoMinimo(origemId, destinoId, true, List.of(origemId), 0.0, 0);
+        }
+
+        TabelaHash<String, Double> distancias = new TabelaHash<>();
+        TabelaHash<String, String> anteriores = new TabelaHash<>();
+        Set<String> finalizados = new HashSet<>();
+        MinHeap<EstadoRota> fila = new MinHeap<>();
+
+        for (Equipamento eq : listarEquipamentos()) {
+            distancias.put(eq.getId(), Double.POSITIVE_INFINITY);
+        }
+        distancias.put(origemId, 0.0);
+        fila.offer(new EstadoRota(origemId, 0.0));
+
+        while (!fila.isEmpty()) {
+            EstadoRota atual = fila.poll();
+            if (!finalizados.add(atual.id)) continue;
+            if (atual.id.equals(destinoId)) break;
+
+            for (Enlace enlace : obterEnlacesDoEquipamento(atual.id)) {
+                if (!enlaceOperacional(enlace)) continue;
+                if (enlace.latenciaMs() < 0) {
+                    throw new IllegalArgumentException("Dijkstra nao suporta latencia negativa.");
+                }
+                String vizinho = enlace.origem().equals(atual.id)
+                        ? enlace.destino() : enlace.origem();
+                if (!equipamentoDisponivel(vizinho) || finalizados.contains(vizinho)) continue;
+
+                double novaDist = atual.custo + enlace.latenciaMs();
+                Double distAtual = distancias.get(vizinho);
+                if (distAtual != null && novaDist < distAtual) {
+                    distancias.put(vizinho, novaDist);
+                    anteriores.put(vizinho, atual.id);
+                    fila.offer(new EstadoRota(vizinho, novaDist));
+                }
+            }
+        }
+
+        Double custoFinal = distancias.get(destinoId);
+        if (custoFinal == null || Double.isInfinite(custoFinal)) {
+            return new CaminhoMinimo(origemId, destinoId, false, List.of(),
+                    Double.POSITIVE_INFINITY, 0);
+        }
+
+        List<String> caminho = new ArrayList<>();
+        String passo = destinoId;
+        while (passo != null) {
+            caminho.add(passo);
+            passo = anteriores.get(passo);
+        }
+        Collections.reverse(caminho);
+        return new CaminhoMinimo(origemId, destinoId, true, caminho,
+                custoFinal, caminho.size() - 1);
+    }
+
+    private record EstadoRota(String id, double custo) implements Comparable<EstadoRota> {
+        @Override
+        public int compareTo(EstadoRota outro) {
+            return Double.compare(this.custo, outro.custo);
+        }
+    }
+
+    /**
+     * Calcula a centralidade de intermediacao (Betweenness Centrality)
+     * ponderada pela latencia (ms) usando o algoritmo de Brandes.
+     * Retorna um mapa ordenado decrescentemente pela centralidade de cada equipamento ativo.
+     */
+    public Map<String, Double> centralidadeIntermediacao() {
+        List<String> ativos = new ArrayList<>();
+        for (Equipamento eq : listarEquipamentos()) {
+            if (equipamentoDisponivel(eq.getId())) {
+                ativos.add(eq.getId());
+            }
+        }
+        Collections.sort(ativos);
+
+        Map<String, Double> centralidade = new HashMap<>();
+        for (String v : ativos) {
+            centralidade.put(v, 0.0);
+        }
+
+        for (String origem : ativos) {
+            ArrayDeque<String> pilha = new ArrayDeque<>();
+            Map<String, List<String>> predecessores = new HashMap<>();
+            Map<String, Double> sigma = new HashMap<>();
+            Map<String, Double> dist = new HashMap<>();
+            MinHeap<EstadoRota> fila = new MinHeap<>();
+
+            for (String v : ativos) {
+                predecessores.put(v, new ArrayList<>());
+                sigma.put(v, 0.0);
+                dist.put(v, Double.POSITIVE_INFINITY);
+            }
+            sigma.put(origem, 1.0);
+            dist.put(origem, 0.0);
+            fila.offer(new EstadoRota(origem, 0.0));
+
+            while (!fila.isEmpty()) {
+                EstadoRota atual = fila.poll();
+                if (atual.custo > dist.get(atual.id) + 1e-9) continue;
+                pilha.push(atual.id);
+
+                for (Enlace enlace : obterEnlacesDoEquipamento(atual.id)) {
+                    if (!enlaceOperacional(enlace)) continue;
+                    String vizinho = enlace.origem().equals(atual.id)
+                            ? enlace.destino() : enlace.origem();
+                    if (!dist.containsKey(vizinho)) continue;
+
+                    double novaDist = atual.custo + enlace.latenciaMs();
+                    double distVizinho = dist.get(vizinho);
+
+                    if (novaDist < distVizinho - 1e-9) {
+                        dist.put(vizinho, novaDist);
+                        fila.offer(new EstadoRota(vizinho, novaDist));
+                        sigma.put(vizinho, sigma.get(atual.id));
+                        predecessores.get(vizinho).clear();
+                        predecessores.get(vizinho).add(atual.id);
+                    } else if (Math.abs(novaDist - distVizinho) <= 1e-9) {
+                        sigma.put(vizinho, sigma.get(vizinho) + sigma.get(atual.id));
+                        predecessores.get(vizinho).add(atual.id);
+                    }
+                }
+            }
+
+            Map<String, Double> delta = new HashMap<>();
+            for (String v : ativos) {
+                delta.put(v, 0.0);
+            }
+
+            while (!pilha.isEmpty()) {
+                String w = pilha.pop();
+                double sigmaW = sigma.get(w);
+                if (sigmaW > 0.0) {
+                    for (String v : predecessores.get(w)) {
+                        double contribuicao = (sigma.get(v) / sigmaW) * (1.0 + delta.get(w));
+                        delta.put(v, delta.get(v) + contribuicao);
+                    }
+                }
+                if (!w.equals(origem)) {
+                    centralidade.put(w, centralidade.get(w) + delta.get(w));
+                }
+            }
+        }
+
+        if (!direcionado) {
+            for (String v : ativos) {
+                centralidade.put(v, centralidade.get(v) / 2.0);
+            }
+        }
+
+        ativos.sort((a, b) -> {
+            int cmp = Double.compare(centralidade.get(b), centralidade.get(a));
+            return cmp != 0 ? cmp : a.compareTo(b);
+        });
+
+        Map<String, Double> resultado = new LinkedHashMap<>();
+        for (String id : ativos) {
+            resultado.put(id, centralidade.get(id));
+        }
+        return Collections.unmodifiableMap(resultado);
+    }
+
+    /**
+     * Detecta ciclos operacionais por DFS e identifica enlaces redundantes
+     * (enlaces cuja interrupcao nao aumenta o numero de componentes conexos).
+     */
+    public AnaliseRedundancia detectarCiclosERedundancia() {
+        List<String> ativos = new ArrayList<>();
+        for (Equipamento eq : listarEquipamentos()) {
+            if (equipamentoDisponivel(eq.getId())) {
+                ativos.add(eq.getId());
+            }
+        }
+        Collections.sort(ativos);
+
+        List<List<String>> ciclosEncontrados = new ArrayList<>();
+        Set<String> assinaturasCiclos = new HashSet<>();
+
+        if (direcionado) {
+            Map<String, Integer> estado = new HashMap<>();
+            List<String> pilhaCaminho = new ArrayList<>();
+            for (String id : ativos) {
+                if (estado.getOrDefault(id, 0) == 0) {
+                    dfsCiclosDirecionado(id, estado, pilhaCaminho, ciclosEncontrados, assinaturasCiclos);
+                }
+            }
+        } else {
+            Set<String> visitados = new HashSet<>();
+            List<String> pilhaCaminho = new ArrayList<>();
+            for (String id : ativos) {
+                if (!visitados.contains(id)) {
+                    dfsCiclosNaoDirecionado(id, null, visitados, pilhaCaminho, ciclosEncontrados, assinaturasCiclos);
+                }
+            }
+        }
+
+        List<String> redundantes = new ArrayList<>();
+        String seta = direcionado ? " → " : " ↔ ";
+        for (Enlace enlace : enlaces) {
+            if (!enlaceOperacional(enlace)) continue;
+            if (enlacePossuiRotaAlternativa(enlace)) {
+                redundantes.add(enlace.origem() + seta + enlace.destino());
+            }
+        }
+        Collections.sort(redundantes);
+
+        return new AnaliseRedundancia(!ciclosEncontrados.isEmpty(), ciclosEncontrados, redundantes);
+    }
+
+    private void dfsCiclosDirecionado(String atual, Map<String, Integer> estado,
+                                      List<String> pilhaCaminho, List<List<String>> ciclos,
+                                      Set<String> assinaturas) {
+        estado.put(atual, 1);
+        pilhaCaminho.add(atual);
+
+        for (String vizinho : vizinhosOrdenados(atual)) {
+            int estViz = estado.getOrDefault(vizinho, 0);
+            if (estViz == 0) {
+                dfsCiclosDirecionado(vizinho, estado, pilhaCaminho, ciclos, assinaturas);
+            } else if (estViz == 1) {
+                int idx = pilhaCaminho.indexOf(vizinho);
+                if (idx >= 0) {
+                    registrarCiclo(new ArrayList<>(pilhaCaminho.subList(idx, pilhaCaminho.size())),
+                            ciclos, assinaturas);
+                }
+            }
+        }
+
+        pilhaCaminho.remove(pilhaCaminho.size() - 1);
+        estado.put(atual, 2);
+    }
+
+    private void dfsCiclosNaoDirecionado(String atual, String pai, Set<String> visitados,
+                                         List<String> pilhaCaminho, List<List<String>> ciclos,
+                                         Set<String> assinaturas) {
+        visitados.add(atual);
+        pilhaCaminho.add(atual);
+
+        for (String vizinho : vizinhosOrdenados(atual)) {
+            if (vizinho.equals(pai)) continue;
+            int idx = pilhaCaminho.indexOf(vizinho);
+            if (idx >= 0) {
+                registrarCiclo(new ArrayList<>(pilhaCaminho.subList(idx, pilhaCaminho.size())),
+                        ciclos, assinaturas);
+            } else if (!visitados.contains(vizinho)) {
+                dfsCiclosNaoDirecionado(vizinho, atual, visitados, pilhaCaminho, ciclos, assinaturas);
+            }
+        }
+
+        pilhaCaminho.remove(pilhaCaminho.size() - 1);
+    }
+
+    private List<String> vizinhosOrdenados(String id) {
+        List<String> vizinhos = new ArrayList<>();
+        for (Enlace enlace : obterEnlacesDoEquipamento(id)) {
+            if (!enlaceOperacional(enlace)) continue;
+            String vizinho = enlace.origem().equals(id) ? enlace.destino() : enlace.origem();
+            if (equipamentoDisponivel(vizinho)) {
+                vizinhos.add(vizinho);
+            }
+        }
+        Collections.sort(vizinhos);
+        return vizinhos;
+    }
+
+    private void registrarCiclo(List<String> ciclo, List<List<String>> ciclos, Set<String> assinaturas) {
+        if (ciclo.size() < 2) return;
+        List<String> ordenado = new ArrayList<>(ciclo);
+        Collections.sort(ordenado);
+        String assinatura = String.join("-", ordenado);
+        if (assinaturas.add(assinatura)) {
+            ciclos.add(ciclo);
+        }
+    }
+
+    private boolean enlacePossuiRotaAlternativa(Enlace ignorado) {
+        String origem = ignorado.origem();
+        String destino = ignorado.destino();
+        Set<String> visitados = new HashSet<>();
+        ArrayDeque<String> fila = new ArrayDeque<>();
+        visitados.add(origem);
+        fila.add(origem);
+
+        while (!fila.isEmpty()) {
+            String atual = fila.remove();
+            if (atual.equals(destino)) return true;
+            for (Enlace enlace : obterEnlacesDoEquipamento(atual)) {
+                if (!enlaceOperacional(enlace) || mesmoPar(enlace, ignorado.origem(), ignorado.destino())) {
+                    continue;
+                }
+                String vizinho = enlace.origem().equals(atual) ? enlace.destino() : enlace.origem();
+                if (equipamentoDisponivel(vizinho) && visitados.add(vizinho)) {
+                    fila.add(vizinho);
+                }
+            }
+        }
+        return false;
     }
 
     private List<String> percorrerEmLargura(String origemId, String idExcluido) {

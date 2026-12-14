@@ -1,7 +1,9 @@
 package ui;
 
-import dominio.Enlace;
 import dominio.AnaliseImpacto;
+import dominio.AnaliseRedundancia;
+import dominio.CaminhoMinimo;
+import dominio.Enlace;
 import dominio.Equipamento;
 import dominio.Rede;
 import dominio.Status;
@@ -14,9 +16,9 @@ import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
-import javax.swing.SwingUtilities;
 import javax.swing.JTabbedPane;
 import javax.swing.JTextArea;
+import javax.swing.SwingUtilities;
 import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.Color;
@@ -31,10 +33,13 @@ import java.awt.RenderingHints;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.io.UncheckedIOException;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Interface grafica em Java Swing para visualizacao interativa da topologia da Rede.
@@ -46,9 +51,12 @@ public class VisualizadorTopologia extends JPanel {
     private final Map<String, Point> posicoes = new HashMap<>();
     private final JLabel barraStatus;
     private final JTextArea diagnostico = new JTextArea();
+    private final JTextArea metricas = new JTextArea();
     private final JTextArea historico = new JTextArea();
     private Set<String> pontosCriticos = Set.of();
     private Set<String> semAcesso = Set.of();
+    private List<String> rotaDestacada = List.of();
+    private Set<String> enlacesRota = Set.of();
 
     private String noSelecionado = null;
     private String noArrastado = null;
@@ -62,18 +70,20 @@ public class VisualizadorTopologia extends JPanel {
 
         calcularLayoutCircular(960, 600);
         configurarInteracaoMouse();
-        diagnostico.setEditable(false);
-        diagnostico.setLineWrap(true);
-        diagnostico.setWrapStyleWord(true);
-        diagnostico.setFont(new Font("SansSerif", Font.PLAIN, 13));
-        diagnostico.setBackground(new Color(245, 247, 250));
-        historico.setEditable(false);
-        historico.setLineWrap(true);
-        historico.setWrapStyleWord(true);
-        historico.setFont(new Font("SansSerif", Font.PLAIN, 12));
-        historico.setBackground(new Color(245, 247, 250));
+        configurarAreaTexto(diagnostico, 13);
+        configurarAreaTexto(metricas, 12);
+        configurarAreaTexto(historico, 12);
         atualizarDiagnostico();
+        atualizarMetricas();
         atualizarHistorico();
+    }
+
+    private static void configurarAreaTexto(JTextArea area, int tamanhoFonte) {
+        area.setEditable(false);
+        area.setLineWrap(true);
+        area.setWrapStyleWord(true);
+        area.setFont(new Font("SansSerif", Font.PLAIN, tamanhoFonte));
+        area.setBackground(new Color(245, 247, 250));
     }
 
     private void atualizarDiagnostico() {
@@ -113,9 +123,51 @@ public class VisualizadorTopologia extends JPanel {
                         ? "nenhum" : String.join(", ", impacto.setoresAfetados()))
                 .append("\n\nContorno amarelo: ponto crítico.")
                 .append("\nContorno roxo: sem acesso à referência.")
-                .append("\nNós offline são excluídos dos grupos.");
+                .append("\nLinha azul: menor caminho (Dijkstra).");
         diagnostico.setText(texto.toString());
         diagnostico.setCaretPosition(0);
+    }
+
+    private void atualizarMetricas() {
+        Map<String, Double> centralidade = rede.centralidadeIntermediacao();
+        AnaliseRedundancia redundancia = rede.detectarCiclosERedundancia();
+
+        StringBuilder texto = new StringBuilder("CENTRALIDADE DE INTERMEDIAÇÃO\n(Algoritmo de Brandes)\n\n");
+        if (centralidade.isEmpty()) {
+            texto.append("Nenhum equipamento ativo.\n");
+        } else {
+            for (Map.Entry<String, Double> entry : centralidade.entrySet()) {
+                texto.append(String.format("• %-8s : %.2f%n", entry.getKey(), entry.getValue()));
+            }
+        }
+
+        texto.append("\n────────────────────────\n");
+        texto.append("CICLOS E REDUNDÂNCIA (DFS)\n\n");
+        texto.append("Possui ciclos: ").append(redundancia.possuiCiclos() ? "Sim" : "Não").append('\n');
+        if (!redundancia.ciclos().isEmpty()) {
+            for (int i = 0; i < redundancia.ciclos().size(); i++) {
+                List<String> ciclo = redundancia.ciclos().get(i);
+                List<String> fechado = new ArrayList<>(ciclo);
+                fechado.add(ciclo.get(0));
+                texto.append("  Ciclo ").append(i + 1).append(": ")
+                        .append(String.join(" → ", fechado)).append('\n');
+            }
+        }
+        texto.append("\nEnlaces redundantes:\n");
+        if (redundancia.enlacesRedundantes().isEmpty()) {
+            texto.append("  nenhum\n");
+        } else {
+            for (String link : redundancia.enlacesRedundantes()) {
+                texto.append("  • ").append(link).append('\n');
+            }
+        }
+
+        texto.append("\n────────────────────────\n");
+        texto.append("REPRESENTAÇÃO EM MEMÓRIA\n\n");
+        texto.append(rede.compararRepresentacoes());
+
+        metricas.setText(texto.toString());
+        metricas.setCaretPosition(0);
     }
 
     private void atualizarHistorico() {
@@ -132,8 +184,30 @@ public class VisualizadorTopologia extends JPanel {
         historico.setCaretPosition(0);
     }
 
+    private void destacarRota(CaminhoMinimo rota) {
+        if (rota == null || !rota.encontrado()) {
+            rotaDestacada = List.of();
+            enlacesRota = Set.of();
+            return;
+        }
+        rotaDestacada = rota.caminho();
+        Set<String> pares = new HashSet<>();
+        for (int i = 0; i < rotaDestacada.size() - 1; i++) {
+            pares.add(chavePar(rotaDestacada.get(i), rotaDestacada.get(i + 1)));
+        }
+        enlacesRota = pares;
+    }
+
+    private String chavePar(String a, String b) {
+        if (rede.isDirecionado()) {
+            return a + "->" + b;
+        }
+        return a.compareTo(b) <= 0 ? a + "<->" + b : b + "<->" + a;
+    }
+
     private void atualizarPainel() {
         atualizarDiagnostico();
+        atualizarMetricas();
         atualizarHistorico();
         repaint();
     }
@@ -265,7 +339,11 @@ public class VisualizadorTopologia extends JPanel {
     private void desenharEnlace(Graphics2D g2, Enlace enlace, Point p1, Point p2) {
         boolean operacional = rede.enlaceOperacional(enlace);
         boolean noOffline = enlace.ativo() && !operacional;
-        if (operacional) {
+        boolean naRota = operacional && enlacesRota.contains(chavePar(enlace.origem(), enlace.destino()));
+        if (naRota) {
+            g2.setColor(new Color(37, 99, 235));
+            g2.setStroke(new BasicStroke(4.2f));
+        } else if (operacional) {
             g2.setColor(new Color(100, 116, 139));
             float espessura = enlace.larguraBandaMbps() >= 10000 ? 3.2f : 2.0f;
             g2.setStroke(new BasicStroke(espessura));
@@ -295,7 +373,8 @@ public class VisualizadorTopologia extends JPanel {
 
         g2.setColor(new Color(255, 255, 255, 230));
         g2.fillRoundRect(midX - w / 2, midY - h / 2, w, h, 6, 6);
-        g2.setColor(operacional ? new Color(51, 65, 85)
+        g2.setColor(naRota ? new Color(29, 78, 216)
+                : operacional ? new Color(51, 65, 85)
                 : noOffline ? new Color(71, 85, 105) : new Color(185, 28, 28));
         g2.drawString(rotulo, midX - w / 2 + 4, midY + fm.getAscent() / 2 - 2);
     }
@@ -436,6 +515,7 @@ public class VisualizadorTopologia extends JPanel {
                 } catch (UncheckedIOException erro) {
                     status.setText(" Falha ao salvar histórico: " + erro.getMessage());
                 }
+                painel.destacarRota(null);
                 painel.atualizarPainel();
             });
 
@@ -463,6 +543,7 @@ public class VisualizadorTopologia extends JPanel {
                 } catch (UncheckedIOException erro) {
                     status.setText(" Falha ao salvar histórico: " + erro.getMessage());
                 }
+                painel.destacarRota(null);
                 painel.atualizarPainel();
             });
 
@@ -479,6 +560,35 @@ public class VisualizadorTopologia extends JPanel {
                 status.setText(" Referência de acesso: " + id);
             });
 
+            // Consulta interativa de menor caminho (Dijkstra)
+            JComboBox<String> seletorOrigem = new JComboBox<>();
+            JComboBox<String> seletorDestino = new JComboBox<>();
+            List<String> idsOrdenados = rede.listarEquipamentos().stream()
+                    .map(Equipamento::getId).sorted().collect(Collectors.toList());
+            for (String id : idsOrdenados) {
+                seletorOrigem.addItem(id);
+                seletorDestino.addItem(id);
+            }
+            if (idsOrdenados.size() > 1) {
+                seletorDestino.setSelectedIndex(idsOrdenados.size() - 1);
+            }
+            JButton calcularRota = new JButton("Calcular rota");
+            calcularRota.setEnabled(idsOrdenados.size() > 1);
+            calcularRota.addActionListener(evento -> {
+                String origem = (String) seletorOrigem.getSelectedItem();
+                String destino = (String) seletorDestino.getSelectedItem();
+                if (origem == null || destino == null) return;
+                CaminhoMinimo rota = rede.menorCaminho(origem, destino);
+                painel.destacarRota(rota);
+                painel.repaint();
+                if (rota.encontrado()) {
+                    status.setText(String.format(" Menor caminho: %s | Latência: %.1f ms (%d saltos)",
+                            String.join(" → ", rota.caminho()), rota.latenciaTotalMs(), rota.saltos()));
+                } else {
+                    status.setText(" Sem rota operacional entre " + origem + " e " + destino + ".");
+                }
+            });
+
             JPanel controleEnlace = new JPanel();
             controleEnlace.add(new JLabel("Enlace:"));
             controleEnlace.add(seletor);
@@ -488,17 +598,27 @@ public class VisualizadorTopologia extends JPanel {
             controleNo.add(seletorNo);
             controleNo.add(alternarNo);
             JPanel controleReferencia = new JPanel();
-            controleReferencia.add(new JLabel("Referência de acesso:"));
+            controleReferencia.add(new JLabel("Referência:"));
             controleReferencia.add(seletorReferencia);
-            JPanel controles = new JPanel(new GridLayout(3, 1));
+            JPanel controleRota = new JPanel();
+            controleRota.add(new JLabel("Menor caminho:"));
+            controleRota.add(seletorOrigem);
+            controleRota.add(new JLabel("→"));
+            controleRota.add(seletorDestino);
+            controleRota.add(calcularRota);
+
+            JPanel controles = new JPanel(new GridLayout(2, 2));
             controles.add(controleEnlace);
             controles.add(controleNo);
             controles.add(controleReferencia);
+            controles.add(controleRota);
+
             JPanel lateral = new JPanel(new BorderLayout());
-            lateral.setPreferredSize(new Dimension(270, 640));
+            lateral.setPreferredSize(new Dimension(295, 640));
             lateral.setBorder(BorderFactory.createEmptyBorder(20, 12, 12, 12));
             JTabbedPane abas = new JTabbedPane();
             abas.addTab("Diagnóstico", new JScrollPane(painel.diagnostico));
+            abas.addTab("Métricas", new JScrollPane(painel.metricas));
             abas.addTab("Histórico", new JScrollPane(painel.historico));
             abas.setSelectedIndex(0);
             lateral.add(abas, BorderLayout.CENTER);
