@@ -1,5 +1,6 @@
 package dominio;
 
+import estruturas.MatrizAdjacencia;
 import estruturas.MinHeap;
 import estruturas.TabelaHash;
 import dominio.Enlace;
@@ -324,6 +325,45 @@ public class Rede {
         }
         Collections.sort(pontosCriticos);
         return pontosCriticos;
+    }
+
+    /**
+     * Gera uma matriz de adjacencia ponderada pela latencia (ms) a partir
+     * do estado atual da rede (apenas enlaces operacionais ou todos os cadastrados).
+     */
+    public MatrizAdjacencia gerarMatrizAdjacencia(boolean apenasOperacionais) {
+        List<String> ids = new ArrayList<>();
+        for (Equipamento equipamento : listarEquipamentos()) {
+            ids.add(equipamento.getId());
+        }
+        Collections.sort(ids);
+
+        MatrizAdjacencia matriz = new MatrizAdjacencia(ids, direcionado);
+        for (Enlace enlace : enlaces) {
+            if (!apenasOperacionais || enlaceOperacional(enlace)) {
+                matriz.definirAresta(enlace.origem(), enlace.destino(), enlace.latenciaMs());
+            }
+        }
+        return matriz;
+    }
+
+    /**
+     * Compara o uso de memoria e caracteristicas estruturais entre a
+     * Lista de Adjacencias atual e a Matriz de Adjacencia equivalente.
+     */
+    public String compararRepresentacoes() {
+        MatrizAdjacencia matriz = gerarMatrizAdjacencia(true);
+        int v = totalEquipamentos();
+        int e = matriz.totalArestas();
+        int entradasLista = direcionado ? e : e * 2;
+        long bytesMatriz = matriz.memoriaEstimadaBytes();
+        long bytesLista = (v * 32L) + (entradasLista * 40L);
+
+        return String.format(
+                "Comparativo (%d vertices, %d arestas operacionais, densidade %.2f%%):%n"
+                + "  - Lista de Adjacencias: ~%d bytes | Consulta aresta: O(grau) | Espaco: O(V + E)%n"
+                + "  - Matriz de Adjacencia: ~%d bytes | Consulta aresta: O(1)    | Espaco: O(V^2)",
+                v, e, matriz.densidade() * 100.0, bytesLista, bytesMatriz);
     }
 
     private boolean equipamentoDisponivel(String id) {
